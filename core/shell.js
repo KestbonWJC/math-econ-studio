@@ -1,0 +1,629 @@
+// core/shell.js — Main Application Shell: Catalog, Model Plugin Loader, Ink, Recorder, Snapshots, Shortcuts
+
+import { MODELS } from '../models/registry.js';
+import { initEnv, setTheme, toggleLang, getLang, t, onEnvChange, UI_STRINGS } from './theme-i18n.js';
+import { InkEngine } from './ink-engine.js';
+import { RecorderEngine, formatTimeMMSS } from './recorder-engine.js';
+
+const SNAPSHOTS_KEY = 'mathecon_snapshots_v1';
+
+class StudioShell {
+  constructor() {
+    this.activeModelMeta = null;
+    this.activeModelInstance = null;
+    this.filterSubject = 'all';
+    this.filterProgram = 'all';
+    this.searchQuery = '';
+    this.pendingRecording = null;
+
+    this.els = {
+      catalogDrawer: document.getElementById('catalog-drawer'),
+      catalogBackdrop: document.getElementById('catalog-backdrop'),
+      catalogList: document.getElementById('catalog-list'),
+      catalogCount: document.getElementById('catalog-count'),
+      catalogSearch: document.getElementById('catalog-search'),
+      headerTitle: document.getElementById('header-model-title'),
+      headerBadge: document.getElementById('header-model-badge'),
+      stageFrame: document.getElementById('record-target-stage'),
+      fullWorkspace: document.getElementById('record-target-full'),
+      modelStage: document.getElementById('model-stage'),
+      modelControls: document.getElementById('model-controls'),
+      controlsPane: document.getElementById('controls-pane'),
+      scratchpadPane: document.getElementById('scratchpad-pane'),
+      inkCanvas: document.getElementById('ink-canvas'),
+      inkDock: document.getElementById('ink-dock'),
+      recordModal: document.getElementById('record-modal'),
+      previewModal: document.getElementById('preview-modal'),
+      snapshotsModal: document.getElementById('snapshots-modal'),
+      cleanHud: document.getElementById('clean-hud'),
+      cleanRecIndicator: document.getElementById('clean-rec-indicator'),
+      btnCleanStopRec: document.getElementById('btn-clean-stop-rec'),
+      recordBtn: document.getElementById('btn-record-open'),
+      recordBtnLabel: document.getElementById('record-btn-label'),
+      toast: document.getElementById('toast'),
+    };
+
+    initEnv();
+    this.ink = new InkEngine({
+      stageFrameEl: this.els.stageFrame,
+      modelStageEl: this.els.modelStage,
+      scratchpadEl: this.els.scratchpadPane,
+      inkCanvasEl: this.els.inkCanvas,
+      inkDockEl: this.els.inkDock,
+      onToolChange: (tool) => this.syncToolButtons(tool),
+    });
+
+    this.recorder = new RecorderEngine({
+      stageFrameEl: this.els.stageFrame,
+      fullWorkspaceEl: this.els.fullWorkspace,
+      inkEngine: this.ink,
+      onStateChange: (st) => this.handleRecordingState(st),
+      onRecordingReady: (payload) => this.openPreviewModal(payload),
+    });
+
+    this.bindUI();
+    this.renderCatalog();
+    this.registerServiceWorker();
+
+    onEnvChange(() => {
+      this.renderCatalog();
+      this.updateHeaderMeta();
+      this.ink.onThemeOrLangChange();
+      if (this.activeModelInstance && this.activeModelInstance.onEnvChange) {
+        this.activeModelInstance.onEnvChange();
+      }
+      this.refreshRecorderModalInfo();
+    });
+
+    // Load model from URL hash or default to first model
+    const hashId = new URLSearchParams(location.hash.replace(/^#/, '')).get('model');
+    const initial = MODELS.find((m) => m.id === hashId) || MODELS[0];
+    if (initial) this.loadModel(initial.id);
+  }
+
+  showToast(msg) {
+    const el = this.els.toast;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+  }
+
+  bindUI() {
+    // Catalog drawer
+    const openCatalog = () => {
+      this.els.catalogDrawer.classList.add('open');
+      this.els.catalogBackdrop.classList.remove('hidden');
+    };
+    const closeCatalog = () => {
+      this.els.catalogDrawer.classList.remove('open');
+      this.els.catalogBackdrop.classList.add('hidden');
+    };
+    document.getElementById('btn-toggle-catalog').addEventListener('click', openCatalog);
+    document.getElementById('btn-close-catalog').addEventListener('click', closeCatalog);
+    this.els.catalogBackdrop.addEventListener('click', closeCatalog);
+
+    this.els.catalogSearch.addEventListener('input', (e) => {
+      this.searchQuery = e.target.value.trim().toLowerCase();
+      this.renderCatalog();
+    });
+
+    document.getElementById('subject-filters').addEventListener('click', (e) => {
+      const btn = e.target.closest('.filter-chip');
+      if (!btn) return;
+      this.filterSubject = btn.dataset.subject;
+      document.querySelectorAll('#subject-filters .filter-chip').forEach((b) => b.classList.toggle('active', b === btn));
+      this.renderCatalog();
+    });
+
+    document.getElementById('program-filters').addEventListener('click', (e) => {
+      const btn = e.target.closest('.filter-chip');
+      if (!btn) return;
+      this.filterProgram = btn.dataset.program;
+      document.querySelectorAll('#program-filters .filter-chip').forEach((b) => b.classList.toggle('active', b === btn));
+      this.renderCatalog();
+    });
+
+    // Tool buttons
+    document.querySelectorAll('.tool-btn').forEach((btn) => {
+      btn.addEventListener('click', () => this.ink.setTool(btn.dataset.tool));
+    });
+
+    // Ink dock controls
+    document.querySelectorAll('#ink-sizes .size-dot').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#ink-sizes .size-dot').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.ink.setPenSize(parseFloat(btn.dataset.size));
+      });
+    });
+    document.getElementById('btn-ink-undo').addEventListener('click', () => this.ink.undo());
+    document.getElementById('btn-ink-redo').addEventListener('click', () => this.ink.redo());
+    document.getElementById('btn-ink-clear').addEventListener('click', () => {
+      this.ink.clear();
+      this.showToast(getLang() === 'en' ? 'Ink cleared' : '已清空当前手写笔迹');
+    });
+    document.getElementById('btn-ink-png').addEventListener('click', () => {
+      this.ink.exportCompositePNG(this.activeModelMeta?.id || 'model');
+      this.showToast(getLang() === 'en' ? 'PNG exported' : '已导出合成截图 PNG');
+    });
+    document.getElementById('btn-finger-draw').addEventListener('click', () => {
+      const on = this.ink.toggleFingerDraw();
+      this.showToast(on
+        ? (getLang() === 'en' ? 'Finger + Apple Pencil drawing enabled' : '已开启：手指与 Apple Pencil 均可书写')
+        : (getLang() === 'en' ? 'Apple Pencil writes, Finger manipulates model' : '已切换：Apple Pencil 直写，手指操控模型'));
+    });
+
+    // Scratchpad
+    document.getElementById('btn-toggle-scratchpad').addEventListener('click', () => this.toggleScratchpad());
+    document.querySelectorAll('[data-paper-style]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-paper-style]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.els.scratchpadPane.dataset.paper = btn.dataset.paperStyle;
+      });
+    });
+
+    // Theme & Language
+    document.getElementById('btn-lang').addEventListener('click', () => toggleLang());
+    document.querySelectorAll('.theme-dot').forEach((btn) => {
+      btn.addEventListener('click', () => setTheme(btn.dataset.themeChoice));
+    });
+
+    // Controls collapse & Clean Stage
+    document.getElementById('btn-toggle-controls').addEventListener('click', () => {
+      this.els.controlsPane.classList.toggle('collapsed');
+      setTimeout(() => this.triggerResize(), 50);
+    });
+    document.getElementById('btn-clean-stage').addEventListener('click', () => this.toggleCleanStage(true));
+    document.getElementById('btn-exit-clean').addEventListener('click', () => this.toggleCleanStage(false));
+    document.getElementById('btn-clean-ink-toggle').addEventListener('click', () => {
+      this.ink.setTool(this.ink.tool === 'interact' ? 'pen' : 'interact');
+    });
+    this.els.btnCleanStopRec.addEventListener('click', () => this.recorder.stop());
+
+    // Recording Studio Modal
+    this.els.recordBtn.addEventListener('click', () => {
+      if (this.recorder.isRecording) {
+        this.recorder.stop();
+      } else {
+        this.openRecordModal();
+      }
+    });
+    document.getElementById('btn-close-record-modal').addEventListener('click', () => this.closeRecordModal());
+    document.getElementById('rec-aspect').addEventListener('change', (e) => {
+      this.els.stageFrame.dataset.aspect = e.target.value;
+      setTimeout(() => this.triggerResize(), 50);
+    });
+    document.getElementById('rec-scope').addEventListener('change', (e) => {
+      if (e.target.value === 'full') {
+        document.getElementById('rec-engine').value = 'region-capture';
+      }
+      this.refreshRecorderModalInfo();
+    });
+    document.getElementById('rec-engine').addEventListener('change', () => this.refreshRecorderModalInfo());
+    document.getElementById('rec-mic').addEventListener('change', async (e) => {
+      const wrap = document.getElementById('mic-meter-wrap');
+      const bar = document.getElementById('mic-meter-bar');
+      if (e.target.checked) {
+        wrap.classList.remove('hidden');
+        const ok = await this.recorder.startMicPreview(bar);
+        if (!ok) {
+          e.target.checked = false;
+          wrap.classList.add('hidden');
+          this.showToast(getLang() === 'en' ? 'Microphone access denied' : '未能获取麦克风权限');
+        }
+      } else {
+        this.recorder.stopMicPreview();
+        wrap.classList.add('hidden');
+      }
+    });
+    document.getElementById('btn-ipad-clean-stage').addEventListener('click', () => {
+      this.closeRecordModal();
+      this.toggleCleanStage(true);
+      this.showToast(getLang() === 'en' ? 'Clean stage ready — start iPadOS Screen Recording!' : '已进入纯净舞台，可直接下拉 iPad 控制中心开录！');
+    });
+    document.getElementById('btn-start-recording').addEventListener('click', async () => {
+      const opts = {
+        engine: document.getElementById('rec-engine').value,
+        scope: document.getElementById('rec-scope').value,
+        resolution: document.getElementById('rec-resolution').value,
+        aspect: document.getElementById('rec-aspect').value,
+        fps: document.getElementById('rec-fps').value,
+        bitrate: document.getElementById('rec-bitrate').value,
+        countdown: parseInt(document.getElementById('rec-countdown').value, 10),
+        includeMic: document.getElementById('rec-mic').checked,
+        modelSlug: this.activeModelMeta?.id || 'model',
+      };
+      this.els.stageFrame.dataset.aspect = opts.aspect;
+      this.closeRecordModal();
+      try {
+        await this.recorder.start(opts);
+      } catch (err) {
+        console.error(err);
+        this.showToast(err.message || 'Recording failed');
+      }
+    });
+
+    // Preview Modal
+    document.getElementById('btn-close-preview').addEventListener('click', () => this.closePreviewModal());
+    document.getElementById('btn-discard-recording').addEventListener('click', () => this.closePreviewModal());
+    document.getElementById('btn-download-recording').addEventListener('click', () => {
+      if (!this.pendingRecording) return;
+      const nameInput = document.getElementById('preview-filename').value.trim();
+      const ext = this.pendingRecording.ext || 'mp4';
+      const safeName = (nameInput || `mathecon-${Date.now()}`).replace(/[\\/:*?"<>|]/g, '_');
+      const finalName = safeName.endsWith(`.${ext}`) ? safeName : `${safeName}.${ext}`;
+      const a = document.createElement('a');
+      a.href = this.pendingRecording.url;
+      a.download = finalName;
+      a.click();
+      this.showToast(getLang() === 'en' ? `Saved ${finalName}` : `已保存录像：${finalName}`);
+    });
+
+    // Snapshots Modal
+    document.getElementById('btn-snapshots').addEventListener('click', () => this.openSnapshotsModal());
+    document.getElementById('btn-close-snapshots').addEventListener('click', () => {
+      this.els.snapshotsModal.classList.add('hidden');
+    });
+    document.getElementById('btn-save-snapshot').addEventListener('click', () => this.saveSnapshot());
+    document.getElementById('btn-export-png-modal').addEventListener('click', () => {
+      this.ink.exportCompositePNG(this.activeModelMeta?.id || 'model');
+    });
+    document.getElementById('btn-export-json').addEventListener('click', () => this.exportSnapshotsJSON());
+    document.getElementById('input-import-json').addEventListener('change', (e) => this.importSnapshotsJSON(e));
+
+    // Global Keyboard Shortcuts
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) this.ink.redo();
+        else this.ink.undo();
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === 'v') this.ink.setTool('interact');
+      else if (key === 'd') this.ink.setTool('pen');
+      else if (key === 'g') this.ink.setTool('highlighter');
+      else if (key === 'e') this.ink.setTool('eraser');
+      else if (key === 'l') this.ink.setTool('laser');
+      else if (key === 's') this.toggleScratchpad();
+      else if (key === 'h') this.toggleCleanStage();
+      else if (key === 'm') {
+        const isOpen = this.els.catalogDrawer.classList.contains('open');
+        if (isOpen) {
+          this.els.catalogDrawer.classList.remove('open');
+          this.els.catalogBackdrop.classList.add('hidden');
+        } else {
+          this.els.catalogDrawer.classList.add('open');
+          this.els.catalogBackdrop.classList.remove('hidden');
+        }
+      } else if (this.activeModelInstance && this.activeModelInstance.onKeyDown) {
+        this.activeModelInstance.onKeyDown(e);
+      }
+    });
+  }
+
+  syncToolButtons(tool) {
+    document.querySelectorAll('.tool-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tool === tool);
+    });
+  }
+
+  toggleScratchpad(forceState) {
+    const isHidden = this.els.scratchpadPane.classList.contains('hidden');
+    const shouldShow = forceState !== undefined ? forceState : isHidden;
+    this.els.scratchpadPane.classList.toggle('hidden', !shouldShow);
+    document.getElementById('btn-toggle-scratchpad').classList.toggle('active', shouldShow);
+    setTimeout(() => this.triggerResize(), 40);
+  }
+
+  toggleCleanStage(force) {
+    const next = force !== undefined ? force : !document.body.classList.contains('clean-stage');
+    document.body.classList.toggle('clean-stage', next);
+    this.els.cleanHud.classList.toggle('hidden', !next);
+    setTimeout(() => this.triggerResize(), 60);
+  }
+
+  triggerResize() {
+    this.ink.resize();
+    if (this.activeModelInstance && this.activeModelInstance.onResize) {
+      this.activeModelInstance.onResize();
+    }
+  }
+
+  renderCatalog() {
+    this.els.catalogCount.textContent = String(MODELS.length);
+    const filtered = MODELS.filter((m) => {
+      if (this.filterSubject !== 'all' && m.subject !== this.filterSubject) return false;
+      if (this.filterProgram !== 'all' && !m.programs.includes(this.filterProgram)) return false;
+      if (this.searchQuery) {
+        const hay = [
+          m.id,
+          m.title.en,
+          m.title.bi,
+          m.subtitle.en,
+          m.subtitle.bi,
+          ...m.programs,
+          ...m.tags,
+        ].join(' ').toLowerCase();
+        if (!hay.includes(this.searchQuery)) return false;
+      }
+      return true;
+    });
+
+    this.els.catalogList.innerHTML = '';
+    if (filtered.length === 0) {
+      this.els.catalogList.innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:13px;">${getLang() === 'en' ? 'No matching models' : '暂无匹配模型'}</div>`;
+      return;
+    }
+
+    filtered.forEach((m) => {
+      const card = document.createElement('div');
+      card.className = 'model-card' + (this.activeModelMeta?.id === m.id ? ' active' : '');
+      card.innerHTML = `
+        <div class="model-card-head">
+          <div class="model-card-title">${m.icon || '📐'} ${t(m.title)}</div>
+          <span class="subject-badge ${m.subject}">${m.subject === 'math' ? 'Math' : 'Econ'}</span>
+        </div>
+        <div class="model-card-desc">${t(m.subtitle)}</div>
+        <div class="model-card-tags">
+          ${m.programs.map((p) => `<span class="mini-tag">${p}</span>`).join('')}
+        </div>
+      `;
+      card.addEventListener('click', () => {
+        this.loadModel(m.id);
+        this.els.catalogDrawer.classList.remove('open');
+        this.els.catalogBackdrop.classList.add('hidden');
+      });
+      this.els.catalogList.appendChild(card);
+    });
+  }
+
+  updateHeaderMeta() {
+    if (!this.activeModelMeta) return;
+    this.els.headerTitle.textContent = t(this.activeModelMeta.title);
+    this.els.headerBadge.textContent = this.activeModelMeta.programs.slice(0, 2).join(' · ');
+  }
+
+  async loadModel(modelId) {
+    const meta = MODELS.find((m) => m.id === modelId);
+    if (!meta) return;
+
+    if (this.activeModelInstance && this.activeModelInstance.destroy) {
+      this.activeModelInstance.destroy();
+    }
+    this.els.modelStage.innerHTML = '';
+    this.els.modelControls.innerHTML = '';
+    this.ink.setStrokes([]);
+
+    this.activeModelMeta = meta;
+    this.updateHeaderMeta();
+    this.renderCatalog();
+    history.replaceState(null, '', `#model=${encodeURIComponent(meta.id)}`);
+
+    const mod = await meta.loader();
+    this.activeModelInstance = mod.createModel({
+      stageEl: this.els.modelStage,
+      controlsEl: this.els.modelControls,
+      toast: (msg) => this.showToast(msg),
+    });
+    setTimeout(() => this.triggerResize(), 40);
+  }
+
+  // ---- Recording Modal & State ----
+  openRecordModal() {
+    this.refreshRecorderModalInfo();
+    this.els.recordModal.classList.remove('hidden');
+  }
+
+  closeRecordModal() {
+    this.recorder.stopMicPreview();
+    document.getElementById('mic-meter-wrap').classList.add('hidden');
+    this.els.recordModal.classList.add('hidden');
+  }
+
+  refreshRecorderModalInfo() {
+    const caps = this.recorder.getCapabilities();
+    const badge = document.getElementById('rec-format-badge');
+    const banner = document.getElementById('rec-ipad-banner');
+    const tip = document.getElementById('rec-tip-text');
+    const engineSel = document.getElementById('rec-engine');
+
+    badge.textContent = caps.codec.supported
+      ? `${getLang() === 'en' ? 'Output Format' : '自动输出编码'}：${caps.codec.label}`
+      : 'MediaRecorder unavailable';
+
+    if (caps.isIOS) {
+      banner.classList.remove('hidden');
+      banner.textContent = getLang() === 'en'
+        ? 'iPadOS detected: Zero-Popup Canvas Direct works for canvas models where supported, or tap "Clean Stage" below and use iPadOS Control Center Screen Recording for crisp 60fps MP4.'
+        : '检测到 iPadOS：可直接尝试「零弹窗直录」，或点击左下角「纯净舞台」隐藏菜单栏，再下拉 iPad 控制中心用系统原声 60fps 录屏（画质最稳、零发热）。';
+    } else {
+      banner.classList.add('hidden');
+    }
+
+    if (engineSel.value === 'canvas-direct') {
+      tip.textContent = getLang() === 'en'
+        ? 'Zero-Popup Direct mode renders the active model canvas + scratchpad + ink strokes straight at your exact target resolution (720p–4K) and FPS with no browser share popup.'
+        : '「零弹窗直录」直接按你设定的精确分辨率（720p~4K）与帧率合成「模型画布 + 演草区 + 手写笔迹」，不会弹出浏览器共享确认框，适合高效出素材。';
+    } else {
+      tip.textContent = getLang() === 'en'
+        ? 'Browser Region Capture records any DOM elements (including side parameter panels). In Chrome/Edge, select "This Tab" when prompted.'
+        : '「浏览器区域/整窗录屏」可连同右侧参数面板一起录下；点击开始后在弹窗中选择「此标签页」即可自动精准裁切录制。';
+    }
+  }
+
+  handleRecordingState({ isRecording, elapsedSec }) {
+    this.els.recordBtn.classList.toggle('recording', isRecording);
+    if (isRecording) {
+      const mmss = formatTimeMMSS(elapsedSec);
+      this.els.recordBtnLabel.textContent = `REC ${mmss}`;
+      this.els.cleanRecIndicator.textContent = `● REC ${mmss}`;
+      this.els.cleanRecIndicator.classList.remove('hidden');
+      this.els.btnCleanStopRec.classList.remove('hidden');
+    } else {
+      this.els.recordBtnLabel.textContent = t(UI_STRINGS.record);
+      this.els.cleanRecIndicator.classList.add('hidden');
+      this.els.btnCleanStopRec.classList.add('hidden');
+    }
+  }
+
+  openPreviewModal(payload) {
+    this.closePreviewModal();
+    const url = URL.createObjectURL(payload.blob);
+    this.pendingRecording = { ...payload, url };
+
+    const video = document.getElementById('preview-video');
+    video.src = url;
+    const mb = (payload.blob.size / (1024 * 1024)).toFixed(2);
+    document.getElementById('preview-meta').textContent =
+      `${payload.width}×${payload.height} · ${payload.fps}fps · ${payload.durationSec.toFixed(1)}s · ${mb} MB · .${payload.ext.toUpperCase()}`;
+
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    document.getElementById('preview-filename').value = `${payload.modelSlug}_${payload.width}x${payload.height}_${payload.fps}fps_${stamp}.${payload.ext}`;
+    this.els.previewModal.classList.remove('hidden');
+  }
+
+  closePreviewModal() {
+    if (this.pendingRecording?.url) {
+      URL.revokeObjectURL(this.pendingRecording.url);
+    }
+    this.pendingRecording = null;
+    const video = document.getElementById('preview-video');
+    if (video) video.src = '';
+    this.els.previewModal.classList.add('hidden');
+  }
+
+  // ---- Snapshots (Model State + Ink + Scratchpad) ----
+  readAllSnapshots() {
+    try {
+      return JSON.parse(localStorage.getItem(SNAPSHOTS_KEY) || '[]');
+    } catch {
+      return [];
+    }
+  }
+
+  writeAllSnapshots(list) {
+    localStorage.setItem(SNAPSHOTS_KEY, JSON.stringify(list));
+  }
+
+  openSnapshotsModal() {
+    this.renderSnapshotsList();
+    this.els.snapshotsModal.classList.remove('hidden');
+  }
+
+  saveSnapshot() {
+    if (!this.activeModelMeta || !this.activeModelInstance) return;
+    const input = document.getElementById('snapshot-name-input');
+    const name = input.value.trim() || `${t(this.activeModelMeta.title)} · ${new Date().toLocaleTimeString()}`;
+    const snap = {
+      id: `snap_${Date.now()}`,
+      name,
+      modelId: this.activeModelMeta.id,
+      createdAt: new Date().toISOString(),
+      modelState: this.activeModelInstance.getState ? this.activeModelInstance.getState() : {},
+      inkStrokes: this.ink.getStrokes(),
+      scratchpadOpen: !this.els.scratchpadPane.classList.contains('hidden'),
+      scratchpadPaper: this.els.scratchpadPane.dataset.paper || 'blank',
+    };
+    const all = this.readAllSnapshots();
+    all.unshift(snap);
+    this.writeAllSnapshots(all);
+    input.value = '';
+    this.renderSnapshotsList();
+    this.showToast(getLang() === 'en' ? 'Snapshot saved' : '课堂快照已保存');
+  }
+
+  renderSnapshotsList() {
+    const listEl = document.getElementById('snapshots-list');
+    const all = this.readAllSnapshots().filter((s) => s.modelId === this.activeModelMeta?.id);
+    if (all.length === 0) {
+      listEl.innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:12.5px;">${
+        getLang() === 'en' ? 'No saved snapshots for this model yet.' : '当前模型还没有保存的课堂快照。'
+      }</div>`;
+      return;
+    }
+
+    listEl.innerHTML = '';
+    all.forEach((snap) => {
+      const row = document.createElement('div');
+      row.className = 'snapshot-item';
+      const strokeCount = (snap.inkStrokes || []).length;
+      row.innerHTML = `
+        <div>
+          <div class="snapshot-item-title">${snap.name}</div>
+          <div class="snapshot-item-meta">${new Date(snap.createdAt).toLocaleString()} · ${strokeCount} ${getLang() === 'en' ? 'strokes' : '条笔迹'}</div>
+        </div>
+        <div class="snapshot-item-actions">
+          <button class="preset-btn" data-act="load" type="button">${getLang() === 'en' ? 'Load' : '还原'}</button>
+          <button class="preset-btn" data-act="del" type="button">✕</button>
+        </div>
+      `;
+      row.querySelector('[data-act="load"]').addEventListener('click', () => {
+        if (this.activeModelInstance?.setState && snap.modelState) {
+          this.activeModelInstance.setState(snap.modelState);
+        }
+        this.toggleScratchpad(!!snap.scratchpadOpen);
+        if (snap.scratchpadPaper) this.els.scratchpadPane.dataset.paper = snap.scratchpadPaper;
+        setTimeout(() => {
+          this.ink.setStrokes(snap.inkStrokes || []);
+        }, 60);
+        this.els.snapshotsModal.classList.add('hidden');
+        this.showToast(getLang() === 'en' ? `Restored "${snap.name}"` : `已还原快照「${snap.name}」`);
+      });
+      row.querySelector('[data-act="del"]').addEventListener('click', () => {
+        const next = this.readAllSnapshots().filter((item) => item.id !== snap.id);
+        this.writeAllSnapshots(next);
+        this.renderSnapshotsList();
+      });
+      listEl.appendChild(row);
+    });
+  }
+
+  exportSnapshotsJSON() {
+    const data = JSON.stringify(this.readAllSnapshots(), null, 2);
+    const blob = new Blob([data], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `mathecon-snapshots_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  importSnapshotsJSON(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const imported = JSON.parse(String(reader.result));
+        if (!Array.isArray(imported)) throw new Error('Invalid JSON');
+        const existing = this.readAllSnapshots();
+        const map = new Map(existing.map((s) => [s.id, s]));
+        imported.forEach((s) => { if (s && s.id) map.set(s.id, s); });
+        this.writeAllSnapshots(Array.from(map.values()));
+        this.renderSnapshotsList();
+        this.showToast(getLang() === 'en' ? 'Snapshots imported' : '已成功导入快照备份');
+      } catch {
+        this.showToast(getLang() === 'en' ? 'Invalid JSON file' : 'JSON 格式无效');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  }
+
+  registerServiceWorker() {
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  window.__STUDIO__ = new StudioShell();
+});

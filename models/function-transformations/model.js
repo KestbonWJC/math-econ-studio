@@ -1,0 +1,1161 @@
+// models/function-transformations/model.js
+// Deep Interactive Studio: Edexcel P1 6 Core Transformations + Combined a·f(bx+p)+d Order Traps
+// + 7 Base Functions (incl. Reciprocal with moving asymptotes) + Custom f(x) + Direct Canvas Dragging
+
+import { getPalette, getLang } from '../../core/theme-i18n.js';
+import { compileMathExpr } from '../../core/math-parser.js';
+
+const BASE_FUNCTIONS = [
+  {
+    id: 'parabola-asym',
+    name: '(x − 2)² − 1',
+    expr: '(x - 2)^2 - 1',
+    fn: (x) => (x - 2) * (x - 2) - 1,
+    points: [
+      { label: { en: 'Vertex', bi: '顶点 Vertex' }, x: 2, y: -1, isVertex: true },
+      { label: { en: 'x-int 1', bi: 'x 截距 1' }, x: 1, y: 0 },
+      { label: { en: 'x-int 2', bi: 'x 截距 2' }, x: 3, y: 0 },
+      { label: { en: 'y-int', bi: 'y 截距' }, x: 0, y: 3 },
+    ],
+    asymptotes: { v: [], h: [] },
+  },
+  {
+    id: 'parabola-roots',
+    name: 'x(x − 4)',
+    expr: 'x*(x - 4)',
+    fn: (x) => x * (x - 4),
+    points: [
+      { label: { en: 'Vertex', bi: '顶点 Vertex' }, x: 2, y: -4, isVertex: true },
+      { label: { en: 'Origin', bi: '原点 / 截距' }, x: 0, y: 0 },
+      { label: { en: 'x-int 2', bi: 'x 截距 2' }, x: 4, y: 0 },
+      { label: { en: 'Point P', bi: '参考点 P' }, x: 5, y: 5 },
+    ],
+    asymptotes: { v: [], h: [] },
+  },
+  {
+    id: 'parabola-sym',
+    name: 'x² (Symmetry)',
+    expr: 'x^2',
+    fn: (x) => x * x,
+    points: [
+      { label: { en: 'Vertex', bi: '顶点 Vertex' }, x: 0, y: 0, isVertex: true },
+      { label: { en: 'Point A', bi: '参考点 A' }, x: 1, y: 1 },
+      { label: { en: 'Point B', bi: '参考点 B' }, x: 2, y: 4 },
+    ],
+    asymptotes: { v: [], h: [] },
+  },
+  {
+    id: 'cubic',
+    name: '0.25x(x−2)(x+2)',
+    expr: '0.25*x*(x - 2)*(x + 2)',
+    fn: (x) => 0.25 * x * (x - 2) * (x + 2),
+    points: [
+      { label: { en: 'Origin', bi: '拐点 (0,0)' }, x: 0, y: 0, isVertex: true },
+      { label: { en: 'Root −2', bi: 'x 截距 −2' }, x: -2, y: 0 },
+      { label: { en: 'Root +2', bi: 'x 截距 +2' }, x: 2, y: 0 },
+      { label: { en: 'Local Min', bi: '极小值点' }, x: 1.15, y: -0.77 },
+    ],
+    asymptotes: { v: [], h: [] },
+  },
+  {
+    id: 'reciprocal',
+    name: '2 / (x − 1)',
+    expr: '2 / (x - 1)',
+    fn: (x) => (Math.abs(x - 1) < 1e-4 ? NaN : 2 / (x - 1)),
+    points: [
+      { label: { en: 'Key Pt A', bi: '关键点 A' }, x: 2, y: 2, isVertex: true },
+      { label: { en: 'Key Pt B', bi: '关键点 B' }, x: 3, y: 1 },
+      { label: { en: 'y-int', bi: 'y 截距' }, x: 0, y: -2 },
+    ],
+    asymptotes: { v: [1], h: [0] },
+  },
+  {
+    id: 'trig-sin',
+    name: '2 sin(x)',
+    expr: '2*sin(x)',
+    fn: (x) => 2 * Math.sin(x),
+    points: [
+      { label: { en: 'Peak', bi: '波峰' }, x: 1.57, y: 2, isVertex: true },
+      { label: { en: 'Origin', bi: '原点' }, x: 0, y: 0 },
+      { label: { en: 'Root π', bi: '零点 π' }, x: 3.14, y: 0 },
+      { label: { en: 'Trough', bi: '波谷' }, x: -1.57, y: -2 },
+    ],
+    asymptotes: { v: [], h: [] },
+  },
+  {
+    id: 'modulus',
+    name: '|x − 1| − 2',
+    expr: 'abs(x - 1) - 2',
+    fn: (x) => Math.abs(x - 1) - 2,
+    points: [
+      { label: { en: 'Corner', bi: '尖点 Vertex' }, x: 1, y: -2, isVertex: true },
+      { label: { en: 'x-int 1', bi: 'x 截距 1' }, x: -1, y: 0 },
+      { label: { en: 'x-int 2', bi: 'x 截距 2' }, x: 3, y: 0 },
+      { label: { en: 'y-int', bi: 'y 截距' }, x: 0, y: -1 },
+    ],
+    asymptotes: { v: [], h: [] },
+  },
+];
+
+const SINGLE_MODES = [
+  {
+    name: { en: '1. Vertical Translation', bi: '1. 上下平移' },
+    eq: 'y = f(x) + a',
+    sliderLabel: { en: 'Parameter a (outside · direct)', bi: '参数 a（括号外 · 顺着来）' },
+    min: -4, max: 4, init: 0,
+    presets: [
+      { label: 'a = 0', val: 0 },
+      { label: 'a = +3 (↑3)', val: 3 },
+      { label: 'a = −2 (↓2)', val: -2 },
+    ],
+    keyframes: [0, 3, 3, -2, -2, 0],
+    rule: {
+      en: '<strong>Outside f(x) acts on y directly:</strong> x stays fixed, every y-coordinate becomes <b>y + a</b>.',
+      bi: '<strong>括号外面动 y（顺着来）</strong>：x 不变，所有点 y 坐标直接 <b>+ a</b>（正上负下）。',
+    },
+    ms: (v, en) => en
+      ? `<b>Mark Scheme:</b> Translation by the vector (0, ${fmt(v)})`
+      : `<b>Edexcel 满分话术：</b>Translation by the vector (0, ${fmt(v)})`,
+    badge: (v) => `y = f(x) ${v >= 0 ? '+ ' + fmt(v) : '− ' + fmt(Math.abs(v))}`,
+    mapPt: (p, a) => ({ x: p.x, y: p.y + a, pinned: false }),
+    evalY: (fn, x, a) => fn(x) + a,
+    mapAsym: (as, a) => ({ v: [...as.v], h: as.h.map((y) => y + a) }),
+  },
+  {
+    name: { en: '2. Horizontal Translation', bi: '2. 左右平移' },
+    eq: 'y = f(x + a)',
+    sliderLabel: { en: 'Parameter a (inside · opposite)', bi: '参数 a（括号内 · 反着来）' },
+    min: -4, max: 4, init: 0,
+    presets: [
+      { label: 'a = 0', val: 0 },
+      { label: 'f(x + 3) ←3', val: 3 },
+      { label: 'f(x − 2) →2', val: -2 },
+    ],
+    keyframes: [0, 3, 3, -2, -2, 0],
+    rule: {
+      en: '<strong>Inside f(x) acts on x inversely:</strong> y stays fixed, every x becomes <b>x − a</b>. So f(x + 3) shifts <b>LEFT 3</b>!',
+      bi: '<strong>括号里面动 x（反着来）</strong>：y 不变，x 坐标变成 <b>x − a</b>。所以 f(x + 3) 是往<b>左</b>移 3 格！',
+    },
+    ms: (v, en) => en
+      ? `<b>Mark Scheme:</b> Translation by the vector (${fmt(-v)}, 0)`
+      : `<b>Edexcel 满分话术：</b>Translation by the vector (${fmt(-v)}, 0)`,
+    badge: (v) => `y = f(x ${v >= 0 ? '+ ' + fmt(v) : '− ' + fmt(Math.abs(v))})`,
+    mapPt: (p, a) => ({ x: p.x - a, y: p.y, pinned: false }),
+    evalY: (fn, x, a) => fn(x + a),
+    mapAsym: (as, a) => ({ v: as.v.map((x) => x - a), h: [...as.h] }),
+  },
+  {
+    name: { en: '3. Vertical Stretch', bi: '3. 垂直伸缩' },
+    eq: 'y = a f(x)',
+    sliderLabel: { en: 'Scale Factor a (outside · ×a)', bi: '系数 a（括号外 · 乘 a）' },
+    min: 0.25, max: 3, init: 1,
+    presets: [
+      { label: 'a = 1', val: 1 },
+      { label: '2 f(x) ×2', val: 2 },
+      { label: '0.5 f(x) ÷2', val: 0.5 },
+    ],
+    keyframes: [1, 2.2, 2.2, 0.5, 0.5, 1],
+    rule: {
+      en: '<strong>Multiply y by a:</strong> x stays fixed, y becomes <b>a·y</b>. Notice <b>x-intercepts (y = 0) are invariant!</b>',
+      bi: '<strong>括号外乘 a</strong>：x 不变，y 乘以 a。注意：<b>x 轴截距（y = 0）死死钉住不动</b>！',
+    },
+    ms: (v, en) => en
+      ? `<b>Mark Scheme:</b> Stretch parallel to the y-axis with scale factor ${fmt(v)}`
+      : `<b>Edexcel 满分话术：</b>Stretch parallel to the y-axis with scale factor ${fmt(v)}`,
+    badge: (v) => `y = ${fmt(v)} f(x)`,
+    mapPt: (p, a) => ({ x: p.x, y: p.y * a, pinned: Math.abs(p.y) < 1e-6 }),
+    evalY: (fn, x, a) => a * fn(x),
+    mapAsym: (as, a) => ({ v: [...as.v], h: as.h.map((y) => y * a) }),
+  },
+  {
+    name: { en: '4. Horizontal Stretch', bi: '4. 水平伸缩' },
+    eq: 'y = f(ax)',
+    sliderLabel: { en: 'Factor a (inside · ÷a)', bi: '系数 a（括号内 · 除以 a）' },
+    min: 0.4, max: 2.5, init: 1,
+    presets: [
+      { label: 'a = 1', val: 1 },
+      { label: 'f(2x) SF 1/2', val: 2 },
+      { label: 'f(0.5x) SF 2', val: 0.5 },
+    ],
+    keyframes: [1, 2, 2, 0.5, 0.5, 1],
+    rule: {
+      en: '<strong>Divide x by a (inverse!):</strong> y stays fixed, x becomes <b>x ÷ a</b>. <b>y-intercept (x = 0) stays invariant!</b>',
+      bi: '<strong>括号内除以 a（反着来）</strong>：y 不变，x 变成 <b>x ÷ a</b>。<b>y 轴截距（x = 0）钉住不动</b>！',
+    },
+    ms: (v, en) => en
+      ? `<b>Mark Scheme:</b> Stretch parallel to the x-axis with scale factor ${fmt(1 / v)}`
+      : `<b>Edexcel 满分话术：</b>Stretch parallel to the x-axis with scale factor ${fmt(1 / v)}`,
+    badge: (v) => `y = f(${fmt(v)}x)`,
+    mapPt: (p, a) => ({ x: p.x / a, y: p.y, pinned: Math.abs(p.x) < 1e-6 }),
+    evalY: (fn, x, a) => fn(a * x),
+    mapAsym: (as, a) => ({ v: as.v.map((x) => x / a), h: [...as.h] }),
+  },
+  {
+    name: { en: '5. Reflect in x-axis', bi: '5. x 轴翻折' },
+    eq: 'y = −f(x)',
+    sliderLabel: { en: 'Morph Progress t (1 → −1)', bi: '翻折进度 t（1 → −1）' },
+    min: -1, max: 1, init: 1,
+    presets: [
+      { label: 'Original (+1)', val: 1 },
+      { label: 'y = −f(x)', val: -1 },
+    ],
+    keyframes: [1, -1, -1, 1],
+    rule: {
+      en: '<strong>Minus outside f(x):</strong> (x, y) → <b>(x, −y)</b>. Every x-intercept stays pinned!',
+      bi: '<strong>负号在括号外</strong>：(x, y) → <b>(x, −y)</b>，所有 x 轴截距钉住不动！',
+    },
+    ms: (_, en) => en
+      ? '<b>Mark Scheme:</b> Reflection in the x-axis (must use "in"!)'
+      : '<b>Edexcel 满分话术：</b>Reflection in the x-axis（介词必须用 in！）',
+    badge: (v) => (v < 0 ? 'y = −f(x)' : 'y = f(x) → −f(x)'),
+    mapPt: (p, t) => ({ x: p.x, y: p.y * t, pinned: Math.abs(p.y) < 1e-6 }),
+    evalY: (fn, x, t) => t * fn(x),
+    mapAsym: (as, t) => ({ v: [...as.v], h: as.h.map((y) => y * t) }),
+  },
+  {
+    name: { en: '6. Reflect in y-axis', bi: '6. y 轴翻折' },
+    eq: 'y = f(−x)',
+    sliderLabel: { en: 'Morph Progress t (0 → 1)', bi: '镜像进度 t（0 → 1）' },
+    min: 0, max: 1, init: 0,
+    presets: [
+      { label: 'Original (0)', val: 0 },
+      { label: 'y = f(−x)', val: 1 },
+    ],
+    keyframes: [0, 1, 1, 0],
+    rule: {
+      en: '<strong>Minus inside f(x):</strong> (x, y) → <b>(−x, y)</b>. y-intercept stays pinned! (Asymmetric f(x)=(x−2)²−1 makes reflection obvious.)',
+      bi: '<strong>负号在括号内</strong>：(x, y) → <b>(−x, y)</b>，y 轴截距钉住不动！（用不对称抛物线一眼看清左右镜像）',
+    },
+    ms: (_, en) => en
+      ? '<b>Mark Scheme:</b> Reflection in the y-axis (must use "in"!)'
+      : '<b>Edexcel 满分话术：</b>Reflection in the y-axis（介词必须用 in！）',
+    badge: (v) => (v > 0.5 ? 'y = f(−x)' : 'y = f(x) → f(−x)'),
+    mapPt: (p, t) => ({ x: p.x * (1 - 2 * t), y: p.y, pinned: Math.abs(p.x) < 1e-6 }),
+    evalMorphX: (x, t) => x * (1 - 2 * t),
+    mapAsym: (as, t) => ({ v: as.v.map((x) => x * (1 - 2 * t)), h: [...as.h] }),
+  },
+];
+
+function fmt(n) {
+  if (!Number.isFinite(n)) return '—';
+  if (Math.abs(n) < 1e-6) return '0';
+  const r = Math.round(n * 100) / 100;
+  return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+const DEFAULT_STATE = {
+  studioTab: 'single', // 'single' | 'combined'
+  funcId: 'parabola-asym',
+  customExpr: 'x^3 - 3*x',
+  modeIdx: 0,
+  param: 0,
+  // Combined: y = a * f(b*x + p) + d
+  combA: 1,
+  combB: 2,
+  combP: 3,
+  combD: 0,
+  combOrder: 'shift-first', // 'shift-first' (f(x+p) then f(bx+p)) | 'stretch-first' (f(bx) then f(b(x+p/b)))
+  showIntermediate: true,
+  zoom: 1.0,
+};
+
+export function createModel({ stageEl, controlsEl, toast }) {
+  const state = { ...DEFAULT_STATE };
+  let playing = false;
+  let animClock = 0;
+  let targetAnim = null;
+  let lastTs = performance.now();
+  let rafId = null;
+
+  let customCompiled = compileMathExpr(state.customExpr);
+
+  // Canvas setup
+  stageEl.innerHTML = `<canvas class="tf-canvas" style="width:100%;height:100%;display:block;cursor:grab;"></canvas>`;
+  const canvas = stageEl.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+
+  let width = 800;
+  let height = 500;
+  let dpr = Math.min(window.devicePixelRatio || 2, 2.5);
+
+  function getActiveFunc() {
+    if (state.funcId === 'custom') {
+      const fn = customCompiled.fn || ((x) => x * x);
+      const pts = [
+        { label: { en: 'x = 0', bi: 'y 截距' }, x: 0, y: fn(0) },
+        { label: { en: 'x = 1', bi: '点 x=1' }, x: 1, y: fn(1), isVertex: true },
+        { label: { en: 'x = 2', bi: '点 x=2' }, x: 2, y: fn(2) },
+      ].filter((p) => Number.isFinite(p.y) && Math.abs(p.y) < 50);
+      return {
+        id: 'custom',
+        name: state.customExpr,
+        fn,
+        points: pts,
+        asymptotes: { v: [], h: [] },
+      };
+    }
+    return BASE_FUNCTIONS.find((f) => f.id === state.funcId) || BASE_FUNCTIONS[0];
+  }
+
+  function resize() {
+    const rect = stageEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    width = rect.width;
+    height = rect.height;
+    dpr = Math.min(window.devicePixelRatio || 2, 2.5);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+
+  const ro = new ResizeObserver(resize);
+  ro.observe(stageEl);
+
+  // Direct Canvas Interaction: Drag to shift translations + Wheel to zoom + Double-click reset zoom
+  let dragging = false;
+  let dragStart = null;
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'pen') return; // Handled by InkEngine
+    dragging = true;
+    canvas.style.cursor = 'grabbing';
+    dragStart = {
+      x: e.clientX,
+      y: e.clientY,
+      param: state.param,
+      combP: state.combP,
+      combD: state.combD,
+    };
+    canvas.setPointerCapture(e.pointerId);
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging || !dragStart) return;
+    const scale = Math.min(width / 14.5, height / 12.5) * state.zoom;
+    const dxUnits = (e.clientX - dragStart.x) / scale;
+    const dyUnits = -(e.clientY - dragStart.y) / scale;
+
+    if (state.studioTab === 'single') {
+      if (state.modeIdx === 0) {
+        playing = false; targetAnim = null;
+        state.param = Math.max(-5, Math.min(5, Math.round((dragStart.param + dyUnits) * 20) / 20));
+        syncSlidersLite();
+      } else if (state.modeIdx === 1) {
+        playing = false; targetAnim = null;
+        // f(x + a) shifts by -a, so dragging right (+dx) decreases a
+        state.param = Math.max(-5, Math.min(5, Math.round((dragStart.param - dxUnits) * 20) / 20));
+        syncSlidersLite();
+      }
+    } else {
+      // Combined mode: drag moves p (horizontal) and d (vertical)!
+      state.combD = Math.max(-5, Math.min(5, Math.round((dragStart.combD + dyUnits) * 20) / 20));
+      state.combP = Math.max(-6, Math.min(6, Math.round((dragStart.combP - dxUnits * state.combB) * 20) / 20));
+      syncSlidersLite();
+    }
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    canvas.style.cursor = 'grab';
+    renderControls();
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.08 : 0.92;
+    state.zoom = Math.max(0.55, Math.min(2.4, state.zoom * factor));
+    draw();
+  }, { passive: false });
+
+  canvas.addEventListener('dblclick', () => {
+    state.zoom = 1.0;
+    draw();
+  });
+
+  function plotCurve(evalFn, color, lineWidth, dashed = false, xMin = -12, xMax = 12, toX, toY) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (dashed) ctx.setLineDash([7, 6]);
+
+    ctx.beginPath();
+    let started = false;
+    let prevY = null;
+    const step = (xMax - xMin) / 480;
+    for (let x = xMin; x <= xMax; x += step) {
+      const y = evalFn(x);
+      // Detect discontinuities / vertical asymptotes cleanly
+      const jump = prevY !== null && Math.abs(y - prevY) > 14;
+      if (Number.isFinite(y) && Math.abs(y) < 35 && !jump) {
+        if (!started) { ctx.moveTo(toX(x), toY(y)); started = true; }
+        else ctx.lineTo(toX(x), toY(y));
+      } else {
+        started = false;
+      }
+      prevY = y;
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawAsymptotes(as, color, toX, toY, w, h) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 5]);
+    ctx.globalAlpha = 0.75;
+    as.v.forEach((xv) => {
+      const px = toX(xv);
+      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.font = '700 11.5px "Times New Roman", serif';
+      ctx.fillText(`x = ${fmt(xv)}`, px + 5, 62);
+    });
+    as.h.forEach((yh) => {
+      const py = toY(yh);
+      ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(w, py); ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.font = '700 11.5px "Times New Roman", serif';
+      ctx.fillText(`y = ${fmt(yh)}`, w - 64, py - 6);
+    });
+    ctx.restore();
+  }
+
+  function draw() {
+    if (!width || !height) return;
+    const pal = getPalette();
+    const en = getLang() === 'en';
+    const f = getActiveFunc();
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, 0, width, height);
+
+    const scale = Math.min(width / 14.5, height / 12.5) * state.zoom;
+    const ox = width * 0.5;
+    const oy = height * 0.55;
+    const toX = (x) => ox + x * scale;
+    const toY = (y) => oy - y * scale;
+    const xRangeMin = -ox / scale - 1;
+    const xRangeMax = (width - ox) / scale + 1;
+    const yRangeMin = -(height - oy) / scale - 1;
+    const yRangeMax = oy / scale + 1;
+
+    // Subtle Grid
+    ctx.strokeStyle = pal.grid;
+    ctx.lineWidth = 1;
+    const gxStart = Math.floor(xRangeMin);
+    const gxEnd = Math.ceil(xRangeMax);
+    const gyStart = Math.floor(yRangeMin);
+    const gyEnd = Math.ceil(yRangeMax);
+
+    for (let gx = gxStart; gx <= gxEnd; gx++) {
+      ctx.beginPath(); ctx.moveTo(toX(gx), 0); ctx.lineTo(toX(gx), height); ctx.stroke();
+    }
+    for (let gy = gyStart; gy <= gyEnd; gy++) {
+      ctx.beginPath(); ctx.moveTo(0, toY(gy)); ctx.lineTo(width, toY(gy)); ctx.stroke();
+    }
+
+    // Highlight reflection mirror axis in single modes 4 & 5
+    if (state.studioTab === 'single' && state.modeIdx === 4) {
+      ctx.fillStyle = pal.highlight;
+      ctx.fillRect(0, oy - 6, width, 12);
+    } else if (state.studioTab === 'single' && state.modeIdx === 5) {
+      ctx.fillStyle = pal.highlight;
+      ctx.fillRect(ox - 6, 0, 12, height);
+    }
+
+    // Coordinate Axes
+    ctx.strokeStyle = pal.axis;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(18, oy); ctx.lineTo(width - 18, oy); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ox, height - 18); ctx.lineTo(ox, 18); ctx.stroke();
+
+    // Axis Arrows
+    ctx.fillStyle = pal.axis;
+    ctx.beginPath(); ctx.moveTo(width - 12, oy); ctx.lineTo(width - 22, oy - 5); ctx.lineTo(width - 22, oy + 5); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(ox, 12); ctx.lineTo(ox - 5, 22); ctx.lineTo(ox + 5, 22); ctx.closePath(); ctx.fill();
+
+    // Ticks & Numbers
+    ctx.fillStyle = pal.muted;
+    ctx.font = '12.5px "Times New Roman", Georgia, serif';
+    ctx.textAlign = 'center';
+    const tickStep = scale < 32 ? 2 : 1;
+    for (let gx = gxStart; gx <= gxEnd; gx++) {
+      if (gx === 0 || gx % tickStep !== 0) continue;
+      const px = toX(gx);
+      if (px < 26 || px > width - 26) continue;
+      ctx.beginPath(); ctx.moveTo(px, oy - 3); ctx.lineTo(px, oy + 3); ctx.stroke();
+      ctx.fillText(String(gx), px, oy + 16);
+    }
+    ctx.textAlign = 'right';
+    for (let gy = gyStart; gy <= gyEnd; gy++) {
+      if (gy === 0 || gy % tickStep !== 0) continue;
+      const py = toY(gy);
+      if (py < 26 || py > height - 26) continue;
+      ctx.beginPath(); ctx.moveTo(ox - 3, py); ctx.lineTo(ox + 3, py); ctx.stroke();
+      ctx.fillText(String(gy), ox - 8, py + 4);
+    }
+
+    ctx.font = 'italic 16px "Times New Roman", Georgia, serif';
+    ctx.fillStyle = pal.text;
+    ctx.textAlign = 'left';
+    ctx.fillText('x', width - 22, oy + 19);
+    ctx.fillText('y', ox + 9, 26);
+    ctx.fillText('O', ox - 16, oy + 16);
+
+    // Original Asymptotes & Curve
+    if (f.asymptotes.v.length || f.asymptotes.h.length) {
+      drawAsymptotes(f.asymptotes, pal.origCurve, toX, toY, width, height);
+    }
+    plotCurve(f.fn, pal.origCurve, 2.3, true, xRangeMin, xRangeMax, toX, toY);
+
+    let legendNewText = '';
+    let legendMidText = '';
+
+    if (state.studioTab === 'single') {
+      const m = SINGLE_MODES[state.modeIdx];
+      legendNewText = m.badge(state.param);
+
+      // Mapped asymptotes
+      const newAs = m.mapAsym(f.asymptotes, state.param);
+      if (newAs.v.length || newAs.h.length) {
+        drawAsymptotes(newAs, pal.danger, toX, toY, width, height);
+      }
+
+      // Transformed curve
+      if (state.modeIdx === 5) {
+        ctx.save();
+        ctx.strokeStyle = pal.danger;
+        ctx.lineWidth = 3.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        let started = false;
+        let prevY = null;
+        for (let x = xRangeMin; x <= xRangeMax; x += 0.04) {
+          const y = f.fn(x);
+          const nx = m.evalMorphX(x, state.param);
+          const jump = prevY !== null && Math.abs(y - prevY) > 14;
+          if (Number.isFinite(y) && Math.abs(y) < 35 && !jump) {
+            if (!started) { ctx.moveTo(toX(nx), toY(y)); started = true; }
+            else ctx.lineTo(toX(nx), toY(y));
+          } else { started = false; }
+          prevY = y;
+        }
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        plotCurve((x) => m.evalY(f.fn, x, state.param), pal.danger, 3.4, false, xRangeMin, xRangeMax, toX, toY);
+      }
+
+      // Key points + invariant glow + displacement arrow
+      f.points.forEach((pt) => {
+        const np = m.mapPt(pt, state.param);
+        const oxp = toX(pt.x), oyp = toY(pt.y);
+        const nxp = toX(np.x), nyp = toY(np.y);
+
+        // Ghost original point
+        ctx.fillStyle = pal.origCurve;
+        ctx.beginPath(); ctx.arc(oxp, oyp, 4, 0, Math.PI * 2); ctx.fill();
+
+        // Displacement arrow on primary vertex
+        const dist = Math.hypot(nxp - oxp, nyp - oyp);
+        if (pt.isVertex && dist > 14) {
+          const ang = Math.atan2(nyp - oyp, nxp - oxp);
+          const ex = nxp - Math.cos(ang) * 9;
+          const ey = nyp - Math.sin(ang) * 9;
+          ctx.save();
+          ctx.strokeStyle = pal.primary;
+          ctx.fillStyle = pal.primary;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.moveTo(oxp, oyp); ctx.lineTo(ex, ey); ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(ex, ey);
+          ctx.lineTo(ex - 9 * Math.cos(ang - 0.4), ey - 9 * Math.sin(ang - 0.4));
+          ctx.lineTo(ex - 9 * Math.cos(ang + 0.4), ey - 9 * Math.sin(ang + 0.4));
+          ctx.closePath(); ctx.fill();
+          ctx.restore();
+        }
+
+        // Transformed dot
+        ctx.save();
+        ctx.fillStyle = np.pinned ? pal.success : pal.danger;
+        ctx.strokeStyle = pal.bg;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(nxp, nyp, np.pinned ? 6.5 : 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+        // Coordinate label with crisp background halo so it never clashes with curves/axes
+        const coordStr = `(${fmt(np.x)}, ${fmt(np.y)})`;
+        ctx.font = '700 12px "Times New Roman", serif';
+        const tw = ctx.measureText(coordStr).width;
+        const lx = nxp + 9;
+        const ly = pt.isVertex ? nyp + 16 : nyp - 10;
+        ctx.fillStyle = pal.bg;
+        ctx.globalAlpha = 0.86;
+        ctx.beginPath();
+        ctx.roundRect(lx - 3, ly - 10, tw + 6, 15, 4);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = np.pinned ? pal.success : pal.danger;
+        ctx.textAlign = 'left';
+        ctx.fillText(coordStr, lx, ly);
+        ctx.restore();
+      });
+    } else {
+      // Combined Transformation: y = a * f(b*x + p) + d
+      const { combA: a, combB: b, combP: p, combD: d } = state;
+      const safeB = Math.abs(b) < 0.05 ? (b >= 0 ? 0.05 : -0.05) : b;
+
+      // Format equation string cleanly
+      const pSign = p >= 0 ? `+ ${fmt(p)}` : `− ${fmt(Math.abs(p))}`;
+      const dSign = d === 0 ? '' : (d > 0 ? ` + ${fmt(d)}` : ` − ${fmt(Math.abs(d))}`);
+      const aPrefix = a === 1 ? '' : (a === -1 ? '−' : `${fmt(a)}·`);
+      const bStr = safeB === 1 ? 'x' : (safeB === -1 ? '−x' : `${fmt(safeB)}x`);
+      legendNewText = `y = ${aPrefix}f(${bStr} ${p === 0 ? '' : pSign})${dSign}`.replace('(x )', '(x)');
+
+      // Intermediate step curve (blue dashed)
+      if (state.showIntermediate) {
+        if (state.combOrder === 'shift-first') {
+          legendMidText = `Step 1: y = f(x ${pSign})`;
+          plotCurve((x) => f.fn(x + p), pal.intermediateCurve, 2.2, true, xRangeMin, xRangeMax, toX, toY);
+        } else {
+          legendMidText = `Step 1: y = f(${bStr})`;
+          plotCurve((x) => f.fn(safeB * x), pal.intermediateCurve, 2.2, true, xRangeMin, xRangeMax, toX, toY);
+        }
+      }
+
+      // Asymptotes for combined
+      const combAs = {
+        v: f.asymptotes.v.map((xv) => (xv - p) / safeB),
+        h: f.asymptotes.h.map((yh) => a * yh + d),
+      };
+      if (combAs.v.length || combAs.h.length) {
+        drawAsymptotes(combAs, pal.danger, toX, toY, width, height);
+      }
+
+      // Final curve
+      plotCurve((x) => a * f.fn(safeB * x + p) + d, pal.danger, 3.4, false, xRangeMin, xRangeMax, toX, toY);
+
+      // Map keypoints
+      f.points.forEach((pt) => {
+        const nx = (pt.x - p) / safeB;
+        const ny = a * pt.y + d;
+        const nxp = toX(nx), nyp = toY(ny);
+        ctx.fillStyle = pal.origCurve;
+        ctx.beginPath(); ctx.arc(toX(pt.x), toY(pt.y), 3.8, 0, Math.PI * 2); ctx.fill();
+
+        ctx.fillStyle = pal.danger;
+        ctx.strokeStyle = pal.bg;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(nxp, nyp, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+        const coordStr = `(${fmt(nx)}, ${fmt(ny)})`;
+        ctx.save();
+        ctx.font = '700 12px "Times New Roman", serif';
+        const tw = ctx.measureText(coordStr).width;
+        const lx = nxp + 9;
+        const ly = pt.isVertex ? nyp + 16 : nyp - 10;
+        ctx.fillStyle = pal.bg;
+        ctx.globalAlpha = 0.86;
+        ctx.beginPath();
+        ctx.roundRect(lx - 3, ly - 10, tw + 6, 15, 4);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = pal.danger;
+        ctx.textAlign = 'left';
+        ctx.fillText(coordStr, lx, ly);
+        ctx.restore();
+      });
+    }
+
+    // Crisp Legend Pill drawn directly on Canvas (included in PNG & Zero-Popup recordings!)
+    ctx.save();
+    const origStr = `f(x) = ${f.name}`;
+    const lines = [
+      { label: origStr, color: pal.origCurve, dashed: true },
+      ...(legendMidText ? [{ label: legendMidText, color: pal.intermediateCurve, dashed: true }] : []),
+      { label: legendNewText, color: pal.danger, dashed: false },
+    ];
+    ctx.font = '700 13px "Times New Roman", -apple-system, serif';
+    let maxW = 0;
+    lines.forEach((l) => { maxW = Math.max(maxW, ctx.measureText(l.label).width); });
+    const boxW = maxW + 52;
+    const boxH = lines.length * 22 + 16;
+
+    ctx.beginPath();
+    ctx.roundRect(14, 14, boxW, boxH, 11);
+    ctx.fillStyle = pal.card;
+    ctx.globalAlpha = 0.94;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = pal.cardBorder;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    lines.forEach((l, idx) => {
+      const ly = 28 + idx * 22;
+      ctx.save();
+      ctx.strokeStyle = l.color;
+      ctx.lineWidth = l.dashed ? 2.2 : 3;
+      if (l.dashed) ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(24, ly); ctx.lineTo(44, ly); ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = idx === lines.length - 1 ? l.color : pal.text;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(l.label, 52, ly);
+    });
+
+    // Subtle top-right interaction hint (never collides with bottom-center ink dock!)
+    ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = pal.muted;
+    ctx.textAlign = 'right';
+    ctx.fillText(
+      en
+        ? '1–6 Switch · Space Play · R Reset · Scroll Zoom · Drag Curve'
+        : '1–6 切换 ｜ Space 动画 ｜ R 重置 ｜ 滚轮缩放 ｜ 拖拽平移',
+      width - 16,
+      24
+    );
+    ctx.restore();
+  }
+
+  function animateTo(val) {
+    playing = false;
+    targetAnim = { start: state.param, end: val, t: 0, duration: 0.7 };
+    renderControls();
+  }
+
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+
+    let changed = false;
+    if (targetAnim) {
+      targetAnim.t += dt / targetAnim.duration;
+      if (targetAnim.t >= 1) {
+        state.param = targetAnim.end;
+        targetAnim = null;
+      } else {
+        const ease = 0.5 - 0.5 * Math.cos(Math.PI * targetAnim.t);
+        state.param = targetAnim.start + (targetAnim.end - targetAnim.start) * ease;
+      }
+      changed = true;
+    } else if (playing && state.studioTab === 'single') {
+      const kf = SINGLE_MODES[state.modeIdx].keyframes;
+      animClock += dt * 0.72;
+      const segs = kf.length - 1;
+      const total = animClock % segs;
+      const idx = Math.floor(total);
+      const frac = total - idx;
+      const ease = 0.5 - 0.5 * Math.cos(Math.PI * frac);
+      state.param = kf[idx] + (kf[idx + 1] - kf[idx]) * ease;
+      changed = true;
+    }
+
+    if (changed) {
+      syncSlidersLite();
+      draw();
+    }
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function syncSlidersLite() {
+    if (state.studioTab === 'single') {
+      const sl = controlsEl.querySelector('#tf-param-range');
+      const num = controlsEl.querySelector('#tf-param-num');
+      if (sl) sl.value = String(state.param);
+      if (num) num.value = fmt(state.param);
+      updateSingleTableAndMS();
+    } else {
+      const map = [
+        ['#tf-comb-a', '#tf-comb-a-num', state.combA],
+        ['#tf-comb-b', '#tf-comb-b-num', state.combB],
+        ['#tf-comb-p', '#tf-comb-p-num', state.combP],
+        ['#tf-comb-d', '#tf-comb-d-num', state.combD],
+      ];
+      map.forEach(([rId, nId, val]) => {
+        const r = controlsEl.querySelector(rId);
+        const n = controlsEl.querySelector(nId);
+        if (r) r.value = String(val);
+        if (n) n.value = fmt(val);
+      });
+      updateCombinedReadout();
+    }
+    draw();
+  }
+
+  function updateSingleTableAndMS() {
+    const en = getLang() === 'en';
+    const f = getActiveFunc();
+    const m = SINGLE_MODES[state.modeIdx];
+    const tbody = controlsEl.querySelector('#tf-coord-body');
+    if (tbody) {
+      tbody.innerHTML = f.points.map((pt) => {
+        const np = m.mapPt(pt, state.param);
+        const pin = np.pinned ? `<span class="pin-tag">${en ? 'Invariant' : '不动点'}</span>` : '';
+        return `<tr>
+          <td>${en ? pt.label.en : pt.label.bi}</td>
+          <td style="font-family:Georgia,serif;">(${fmt(pt.x)}, ${fmt(pt.y)})</td>
+          <td style="font-family:Georgia,serif;color:var(--danger);font-weight:700;">(${fmt(np.x)}, ${fmt(np.y)})${pin}</td>
+        </tr>`;
+      }).join('');
+    }
+    const msBox = controlsEl.querySelector('#tf-ms-box');
+    if (msBox) msBox.innerHTML = m.ms(state.param, en);
+  }
+
+  function updateCombinedReadout() {
+    const en = getLang() === 'en';
+    const box = controlsEl.querySelector('#tf-comb-steps');
+    if (!box) return;
+    const { combA: a, combB: b, combP: p, combD: d } = state;
+    const safeB = Math.abs(b) < 0.05 ? 0.05 : b;
+    const shiftIfStretchFirst = -p / safeB;
+
+    if (state.combOrder === 'shift-first') {
+      box.innerHTML = en
+        ? `<b>Order 1 (Shift → Stretch, works directly on f(bx + p)):</b><br>1) Translate horizontally by <b>(${fmt(-p)}, 0)</b><br>2) Stretch parallel to x-axis SF <b>${fmt(1 / safeB)}</b><br>3) Vertical stretch SF <b>${fmt(a)}</b> & translate <b>(0, ${fmt(d)})</b>`
+        : `<b>顺序 1（先平移 → 后伸缩，直接读 f(bx + p)）：</b><br>① 先水平平移 <b>(${fmt(-p)}, 0)</b> → 蓝虚线<br>② 再水平伸缩 SF = <b>${fmt(1 / safeB)}</b><br>③ 纵向伸缩 <b>${fmt(a)}</b> 倍 + 垂直平移 <b>${fmt(d)}</b>`;
+    } else {
+      box.innerHTML = en
+        ? `<b>Order 2 (Stretch → Shift, MUST factor f(b(x + p/b))!):</b><br>1) Stretch parallel to x-axis SF <b>${fmt(1 / safeB)}</b> → Blue dashed<br>2) Translate horizontally by <b>(${fmt(shiftIfStretchFirst)}, 0)</b> (NOT ${fmt(-p)}!)<br>3) Vertical stretch SF <b>${fmt(a)}</b> & translate <b>(0, ${fmt(d)})</b>`
+        : `<b>顺序 2（先伸缩 → 后平移，必须提取公因式 f(b(x + p/b))！）：</b><br>① 先水平伸缩 SF = <b>${fmt(1 / safeB)}</b> → 蓝虚线<br>② 再水平平移 <b>(${fmt(shiftIfStretchFirst)}, 0)</b>（千万别写成 ${fmt(-p)}！）<br>③ 纵向伸缩 <b>${fmt(a)}</b> 倍 + 垂直平移 <b>${fmt(d)}</b>`;
+    }
+  }
+
+  function selectSingleMode(idx) {
+    state.studioTab = 'single';
+    state.modeIdx = idx;
+    playing = false;
+    targetAnim = null;
+    state.param = SINGLE_MODES[idx].init;
+    renderControls();
+    draw();
+  }
+
+  function renderControls() {
+    const en = getLang() === 'en';
+    const m = SINGLE_MODES[state.modeIdx];
+
+    controlsEl.innerHTML = `
+      <!-- Studio Mode & Base Function -->
+      <div class="ctrl-card">
+        <div class="ctrl-card-title">
+          <span>${en ? 'Mode & Base Curve f(x)' : '模式与底图函数 f(x)'}</span>
+          <button class="preset-btn" id="tf-reset-all" type="button">↺ ${en ? 'Reset (R)' : '重置 (R)'}</button>
+        </div>
+
+        <div class="preset-grid">
+          <button class="preset-btn ${state.studioTab === 'single' ? 'active' : ''}" data-stab="single" type="button">${en ? '6 Core Modes (P1)' : '6种核心变换 (P1)'}</button>
+          <button class="preset-btn ${state.studioTab === 'combined' ? 'active' : ''}" data-stab="combined" type="button">${en ? 'Combined a·f(bx+p)+d' : '复合变换实验室'}</button>
+        </div>
+
+        <div class="ctrl-row">
+          <select id="tf-func-select">
+            ${BASE_FUNCTIONS.map((bf) => `<option value="${bf.id}" ${bf.id === state.funcId ? 'selected' : ''}>f(x) = ${bf.name}</option>`).join('')}
+            <option value="custom" ${state.funcId === 'custom' ? 'selected' : ''}>✏️ ${en ? 'Custom f(x)...' : '自定义公式 f(x)...'}</option>
+          </select>
+        </div>
+
+        ${state.funcId === 'custom' ? `
+          <div class="ctrl-row">
+            <input id="tf-custom-input" type="text" class="text-input" value="${state.customExpr}" placeholder="e.g. x^3 - 3*x, sin(x)+1, 1/(x-2)" />
+            <div id="tf-custom-err" style="font-size:11.5px;color:${customCompiled.error ? 'var(--danger)' : 'var(--success)'};">
+              ${customCompiled.error ? `⚠️ ${customCompiled.error}` : (en ? '✓ Valid expression (supports + - * / ^ sin cos abs sqrt exp ln)' : '✓ 公式解析成功（支持 2x, ^, sin, cos, abs, sqrt, exp, ln）')}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+
+      ${state.studioTab === 'single' ? `
+        <!-- 6 Core Modes Selector -->
+        <div class="ctrl-card">
+          <div class="ctrl-card-title">
+            <span>${en ? '6 Transformations (Keys 1–6)' : '6 种变换切换（快捷键 1–6）'}</span>
+            <button class="preset-btn" id="tf-play" type="button">${playing ? (en ? '⏸ Pause' : '⏸ 暂停') : (en ? '▶ Play' : '▶ 动画')}</button>
+          </div>
+          <div class="mode-tabs-grid">
+            ${SINGLE_MODES.map((sm, idx) => `
+              <button class="mode-tab-btn ${idx === state.modeIdx ? 'active' : ''}" data-smode="${idx}" type="button">
+                <div class="mt-name">${en ? sm.name.en : sm.name.bi}</div>
+                <div class="mt-eq">${sm.eq}</div>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Single Parameter Control -->
+        <div class="ctrl-card">
+          <div class="ctrl-card-title">
+            <span>${en ? m.sliderLabel.en : m.sliderLabel.bi}</span>
+          </div>
+          <div class="ctrl-slider-line">
+            <input type="range" id="tf-param-range" min="${m.min}" max="${m.max}" step="0.02" value="${state.param}" />
+            <input type="number" class="ctrl-num-input" id="tf-param-num" step="0.1" value="${fmt(state.param)}" />
+          </div>
+          <div class="preset-grid">
+            ${m.presets.map((p) => `<button class="preset-btn" data-tpreset="${p.val}" type="button">${p.label}</button>`).join('')}
+          </div>
+        </div>
+
+        <!-- Keypoints Table -->
+        <div class="ctrl-card">
+          <div class="ctrl-card-title"><span>${en ? 'Live Key Points (Orig → New)' : '关键点实时追踪（原图 → 新图）'}</span></div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>${en ? 'Point' : '关键点'}</th>
+                <th>${en ? 'Original' : '原坐标'}</th>
+                <th>${en ? 'Image' : '新坐标'}</th>
+              </tr>
+            </thead>
+            <tbody id="tf-coord-body"></tbody>
+          </table>
+        </div>
+
+        <!-- Logic + Mark Scheme -->
+        <div class="ctrl-card">
+          <div class="callout-box warn">${en ? m.rule.en : m.rule.bi}</div>
+          <div class="callout-box success" id="tf-ms-box"></div>
+        </div>
+      ` : `
+        <!-- Combined Transformation Controls -->
+        <div class="ctrl-card">
+          <div class="ctrl-card-title">
+            <span>${en ? 'Combined: y = a·f(bx + p) + d' : '复合参数：y = a·f(bx + p) + d'}</span>
+          </div>
+          <div class="preset-grid">
+            <button class="preset-btn" data-cpreset="trap" type="button">f(2x + 3) ${en ? 'Trap' : '经典陷阱'}</button>
+            <button class="preset-btn" data-cpreset="combo" type="button">2f(x − 1) + 2</button>
+            <button class="preset-btn" data-cpreset="reflect" type="button">−f(0.5x) + 1</button>
+            <button class="preset-btn" data-cpreset="identity" type="button">${en ? 'Identity' : '归零'}</button>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label-line"><span>a (${en ? 'Vertical Stretch / Reflect' : '纵向伸缩/翻折'})</span></div>
+            <div class="ctrl-slider-line">
+              <input type="range" id="tf-comb-a" min="-3" max="3" step="0.1" value="${state.combA}" />
+              <input type="number" class="ctrl-num-input" id="tf-comb-a-num" step="0.1" value="${fmt(state.combA)}" />
+            </div>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label-line"><span>b (${en ? 'Horizontal Factor in bx' : '水平系数 bx'})</span></div>
+            <div class="ctrl-slider-line">
+              <input type="range" id="tf-comb-b" min="-3" max="3" step="0.1" value="${state.combB}" />
+              <input type="number" class="ctrl-num-input" id="tf-comb-b-num" step="0.1" value="${fmt(state.combB)}" />
+            </div>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label-line"><span>p (${en ? 'Inside Shift +p' : '括号内平移 +p'})</span></div>
+            <div class="ctrl-slider-line">
+              <input type="range" id="tf-comb-p" min="-5" max="5" step="0.1" value="${state.combP}" />
+              <input type="number" class="ctrl-num-input" id="tf-comb-p-num" step="0.1" value="${fmt(state.combP)}" />
+            </div>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label-line"><span>d (${en ? 'Vertical Shift +d' : '纵向平移 +d'})</span></div>
+            <div class="ctrl-slider-line">
+              <input type="range" id="tf-comb-d" min="-5" max="5" step="0.1" value="${state.combD}" />
+              <input type="number" class="ctrl-num-input" id="tf-comb-d-num" step="0.1" value="${fmt(state.combD)}" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Order Comparison Card -->
+        <div class="ctrl-card">
+          <div class="ctrl-card-title"><span>${en ? 'Order of Transformations Inspector' : '变换先后顺序对比（防丢分核心）'}</span></div>
+          <label class="toggle-switch-row">
+            <span>${en ? 'Show Step-1 Intermediate Curve' : '显示第一步中间虚线曲线'}</span>
+            <input type="checkbox" id="tf-show-mid" ${state.showIntermediate ? 'checked' : ''} />
+          </label>
+          <div class="preset-grid">
+            <button class="preset-btn ${state.combOrder === 'shift-first' ? 'active' : ''}" data-corder="shift-first" type="button">${en ? 'Shift → Stretch' : '先平移 → 后伸缩'}</button>
+            <button class="preset-btn ${state.combOrder === 'stretch-first' ? 'active' : ''}" data-corder="stretch-first" type="button">${en ? 'Stretch → Shift' : '先伸缩 → 后平移'}</button>
+          </div>
+          <div class="callout-box warn" id="tf-comb-steps"></div>
+        </div>
+      `}
+    `;
+
+    // Wire common controls
+    controlsEl.querySelector('#tf-reset-all').addEventListener('click', () => {
+      playing = false; targetAnim = null;
+      if (state.studioTab === 'single') {
+        state.param = SINGLE_MODES[state.modeIdx].init;
+      } else {
+        Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
+      }
+      state.zoom = 1.0;
+      renderControls();
+      draw();
+    });
+
+    controlsEl.querySelectorAll('[data-stab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.studioTab = btn.dataset.stab;
+        playing = false; targetAnim = null;
+        renderControls();
+        draw();
+      });
+    });
+
+    controlsEl.querySelector('#tf-func-select').addEventListener('change', (e) => {
+      state.funcId = e.target.value;
+      renderControls();
+      draw();
+    });
+
+    const customIn = controlsEl.querySelector('#tf-custom-input');
+    if (customIn) {
+      customIn.addEventListener('input', () => {
+        state.customExpr = customIn.value;
+        customCompiled = compileMathExpr(state.customExpr);
+        const errEl = controlsEl.querySelector('#tf-custom-err');
+        if (errEl) {
+          errEl.style.color = customCompiled.error ? 'var(--danger)' : 'var(--success)';
+          errEl.textContent = customCompiled.error ? `⚠️ ${customCompiled.error}` : '✓ OK';
+        }
+        if (!customCompiled.error) {
+          updateSingleTableAndMS();
+          draw();
+        }
+      });
+    }
+
+    if (state.studioTab === 'single') {
+      controlsEl.querySelector('#tf-play').addEventListener('click', () => {
+        playing = !playing;
+        targetAnim = null;
+        if (playing) animClock = 0;
+        renderControls();
+      });
+      controlsEl.querySelectorAll('[data-smode]').forEach((btn) => {
+        btn.addEventListener('click', () => selectSingleMode(parseInt(btn.dataset.smode, 10)));
+      });
+      const pr = controlsEl.querySelector('#tf-param-range');
+      const pn = controlsEl.querySelector('#tf-param-num');
+      pr.addEventListener('input', () => {
+        playing = false; targetAnim = null;
+        state.param = parseFloat(pr.value);
+        pn.value = fmt(state.param);
+        updateSingleTableAndMS();
+        draw();
+      });
+      pn.addEventListener('change', () => {
+        playing = false; targetAnim = null;
+        const v = parseFloat(pn.value);
+        if (Number.isFinite(v)) {
+          state.param = v;
+          pr.value = String(v);
+          updateSingleTableAndMS();
+          draw();
+        }
+      });
+      controlsEl.querySelectorAll('[data-tpreset]').forEach((btn) => {
+        btn.addEventListener('click', () => animateTo(parseFloat(btn.dataset.tpreset)));
+      });
+      updateSingleTableAndMS();
+    } else {
+      controlsEl.querySelectorAll('[data-cpreset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const k = btn.dataset.cpreset;
+          if (k === 'trap') Object.assign(state, { combA: 1, combB: 2, combP: 3, combD: 0 });
+          else if (k === 'combo') Object.assign(state, { combA: 2, combB: 1, combP: -1, combD: 2 });
+          else if (k === 'reflect') Object.assign(state, { combA: -1, combB: 0.5, combP: 0, combD: 1 });
+          else Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
+          renderControls();
+          draw();
+        });
+      });
+
+      const bindComb = (rId, nId, key) => {
+        const r = controlsEl.querySelector(rId);
+        const n = controlsEl.querySelector(nId);
+        r.addEventListener('input', () => {
+          state[key] = parseFloat(r.value);
+          n.value = fmt(state[key]);
+          updateCombinedReadout();
+          draw();
+        });
+        n.addEventListener('change', () => {
+          const v = parseFloat(n.value);
+          if (Number.isFinite(v)) {
+            state[key] = v;
+            r.value = String(v);
+            updateCombinedReadout();
+            draw();
+          }
+        });
+      };
+      bindComb('#tf-comb-a', '#tf-comb-a-num', 'combA');
+      bindComb('#tf-comb-b', '#tf-comb-b-num', 'combB');
+      bindComb('#tf-comb-p', '#tf-comb-p-num', 'combP');
+      bindComb('#tf-comb-d', '#tf-comb-d-num', 'combD');
+
+      controlsEl.querySelector('#tf-show-mid').addEventListener('change', (e) => {
+        state.showIntermediate = e.target.checked;
+        draw();
+      });
+      controlsEl.querySelectorAll('[data-corder]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.combOrder = btn.dataset.corder;
+          renderControls();
+          draw();
+        });
+      });
+      updateCombinedReadout();
+    }
+  }
+
+  renderControls();
+  resize();
+  rafId = requestAnimationFrame(loop);
+
+  return {
+    getState: () => ({ ...state }),
+    setState: (next) => {
+      Object.assign(state, DEFAULT_STATE, next || {});
+      customCompiled = compileMathExpr(state.customExpr);
+      playing = false; targetAnim = null;
+      renderControls();
+      draw();
+    },
+    onEnvChange: () => {
+      renderControls();
+      draw();
+    },
+    onResize: resize,
+    onKeyDown: (e) => {
+      if (e.key >= '1' && e.key <= '6') {
+        selectSingleMode(parseInt(e.key, 10) - 1);
+      } else if (e.code === 'Space' && state.studioTab === 'single') {
+        e.preventDefault();
+        playing = !playing;
+        targetAnim = null;
+        if (playing) animClock = 0;
+        renderControls();
+      } else if (e.key.toLowerCase() === 'r') {
+        playing = false; targetAnim = null;
+        if (state.studioTab === 'single') state.param = SINGLE_MODES[state.modeIdx].init;
+        else Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
+        renderControls();
+        draw();
+      }
+    },
+    destroy: () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    },
+  };
+}

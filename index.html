@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="MathEcon Lab" />
+  <meta name="theme-color" content="#FAF6EE" id="meta-theme-color" />
+  <title>MathEcon Studio — 数学与经济学互动教学模型平台</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%231F2328'/%3E%3Crect x='14' y='78' width='100' height='22' rx='8' fill='%23FFE066'/%3E%3Cpath d='M24 88 Q52 24 76 62 T106 30' fill='none' stroke='%23FAF6EE' stroke-width='9' stroke-linecap='round'/%3E%3Ccircle cx='52' cy='46' r='8' fill='%23D93025'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Studio Bar -->
+    <header id="studio-header" class="studio-header">
+      <div class="header-left">
+        <button id="btn-toggle-catalog" class="icon-btn" type="button" title="模型库 / Model Library (M)">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          <span class="btn-label" data-i18n="library">模型库</span>
+          <span id="catalog-count" class="pill-count">2</span>
+        </button>
+
+        <div class="brand-divider"></div>
+
+        <div class="current-model-header">
+          <div class="model-title-highlight" id="header-model-title">MathEcon Studio</div>
+          <span class="program-chip" id="header-model-badge">A-Level</span>
+        </div>
+      </div>
+
+      <!-- Center Tool Strip: Interact + Ink Tools + Scratchpad -->
+      <div class="header-center" role="toolbar" aria-label="Interaction and Handwriting Tools">
+        <div class="tool-segmented">
+          <button class="tool-btn active" data-tool="interact" type="button" title="操控模型 / Interact (V)">
+            <span class="tool-ico">🖱️</span><span class="tool-txt" data-i18n="toolInteract">操控</span>
+          </button>
+          <button class="tool-btn" data-tool="pen" type="button" title="钢笔手写 / Pen (D)">
+            <span class="tool-ico">✏️</span><span class="tool-txt" data-i18n="toolPen">钢笔</span>
+          </button>
+          <button class="tool-btn" data-tool="highlighter" type="button" title="荧光笔 / Highlighter (G)">
+            <span class="tool-ico">🖍️</span><span class="tool-txt" data-i18n="toolHighlight">荧光笔</span>
+          </button>
+          <button class="tool-btn" data-tool="eraser" type="button" title="橡皮擦 / Eraser (E)">
+            <span class="tool-ico">🧹</span><span class="tool-txt" data-i18n="toolEraser">橡皮</span>
+          </button>
+          <button class="tool-btn" data-tool="laser" type="button" title="激光笔 / Laser Pointer (L)">
+            <span class="tool-ico">🔴</span><span class="tool-txt" data-i18n="toolLaser">激光</span>
+          </button>
+        </div>
+
+        <button id="btn-toggle-scratchpad" class="action-btn" type="button" title="展开/收起右侧空白演草区 / Toggle Scratchpad (S)">
+          <span>📝</span><span class="btn-label" data-i18n="scratchpad">演草区</span>
+        </button>
+      </div>
+
+      <!-- Right Studio Controls -->
+      <div class="header-right">
+        <button id="btn-lang" class="action-btn compact" type="button" title="切换语言 / Switch Language">
+          中/EN
+        </button>
+
+        <div class="theme-picker" role="group" aria-label="Theme Switcher">
+          <button class="theme-dot active" data-theme-choice="cream" type="button" title="一数风暖米色 / Warm Cream"></button>
+          <button class="theme-dot" data-theme-choice="dark" type="button" title="深色工作室 / Dark Studio"></button>
+          <button class="theme-dot" data-theme-choice="black" type="button" title="纯黑底（滤色叠加用）/ Pure Black"></button>
+          <button class="theme-dot" data-theme-choice="green" type="button" title="纯绿幕抠像底 / Green Screen"></button>
+        </div>
+
+        <button id="btn-snapshots" class="action-btn" type="button" title="课堂快照存档 / Lesson Snapshots">
+          <span>🔖</span><span class="btn-label" data-i18n="snapshots">快照</span>
+        </button>
+
+        <button id="btn-record-open" class="record-btn" type="button" title="录屏设置与开始 / Screen Recording Studio">
+          <span class="rec-dot"></span>
+          <span id="record-btn-label" data-i18n="record">录屏</span>
+        </button>
+
+        <button id="btn-toggle-controls" class="icon-btn only-icon" type="button" title="折叠/展开参数面板 / Toggle Controls">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+        </button>
+
+        <button id="btn-clean-stage" class="icon-btn only-icon" type="button" title="纯净全屏舞台 / Clean Stage (H)">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Body -->
+    <div class="studio-body">
+      <!-- Collapsible Model Library Drawer -->
+      <aside id="catalog-drawer" class="catalog-drawer" aria-label="Model Library">
+        <div class="catalog-top">
+          <div class="catalog-brand">
+            <span class="brand-logo">Σ</span>
+            <div>
+              <div class="brand-name">MathEcon Studio</div>
+              <div class="brand-sub" data-i18n="brandSub">数学 & 经济学互动教学模型库</div>
+            </div>
+          </div>
+          <button id="btn-close-catalog" class="close-x" type="button" aria-label="Close">✕</button>
+        </div>
+
+        <div class="catalog-search-wrap">
+          <input id="catalog-search" type="search" class="catalog-search" placeholder="搜索模型 / Search models..." autocomplete="off" />
+        </div>
+
+        <div class="filter-section">
+          <div class="filter-label" data-i18n="filterSubject">学科 Subject</div>
+          <div id="subject-filters" class="chip-row">
+            <button class="filter-chip active" data-subject="all" type="button" data-i18n="all">全部</button>
+            <button class="filter-chip" data-subject="math" type="button" data-i18n="math">数学 Math</button>
+            <button class="filter-chip" data-subject="econ" type="button" data-i18n="econ">经济学 Econ</button>
+          </div>
+        </div>
+
+        <div class="filter-section">
+          <div class="filter-label" data-i18n="filterProgram">课程 Program</div>
+          <div id="program-filters" class="chip-row">
+            <button class="filter-chip active" data-program="all" type="button" data-i18n="all">全部</button>
+            <button class="filter-chip" data-program="A-Level" type="button">A-Level</button>
+            <button class="filter-chip" data-program="AP" type="button">AP</button>
+            <button class="filter-chip" data-program="Foundation" type="button" data-i18n="foundation">预科</button>
+            <button class="filter-chip" data-program="General" type="button" data-i18n="general">通识/ZPD</button>
+          </div>
+        </div>
+
+        <div id="catalog-list" class="catalog-list"></div>
+      </aside>
+      <div id="catalog-backdrop" class="drawer-backdrop hidden"></div>
+
+      <!-- Workspace (Full Record Target) -->
+      <main id="record-target-full" class="workspace-main">
+        <!-- Stage + Scratchpad + Ink Overlay Wrapper -->
+        <section class="stage-viewport">
+          <div id="record-target-stage" class="stage-frame" data-aspect="free">
+            <!-- Active Model Canvas / Interactive Stage -->
+            <div id="model-stage" class="model-stage"></div>
+
+            <!-- Optional Right-Side Blank Scratchpad -->
+            <div id="scratchpad-pane" class="scratchpad-pane hidden" data-paper="blank">
+              <div class="scratchpad-header">
+                <span class="scratchpad-title" data-i18n="scratchpadTitle">代数推导 / 手写草稿区</span>
+                <div class="scratchpad-paper-btns">
+                  <button class="mini-pill active" data-paper-style="blank" type="button" data-i18n="paperBlank">纯白</button>
+                  <button class="mini-pill" data-paper-style="dots" type="button" data-i18n="paperDots">点阵</button>
+                  <button class="mini-pill" data-paper-style="grid" type="button" data-i18n="paperGrid">方格</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- High-DPI Transparent Ink Layer -->
+            <canvas id="ink-canvas" class="ink-canvas"></canvas>
+
+            <!-- Floating Ink Sub-toolbar (Colors, Width, Undo/Redo, Clear, PNG, Finger Toggle) -->
+            <div id="ink-dock" class="ink-dock hidden">
+              <div class="ink-colors" id="ink-colors"></div>
+              <div class="dock-sep"></div>
+              <div class="ink-sizes" id="ink-sizes">
+                <button class="size-dot" data-size="2.2" type="button" title="细 / Fine"><span style="width:5px;height:5px;"></span></button>
+                <button class="size-dot active" data-size="3.8" type="button" title="中 / Medium"><span style="width:8px;height:8px;"></span></button>
+                <button class="size-dot" data-size="6.5" type="button" title="粗 / Bold"><span style="width:12px;height:12px;"></span></button>
+              </div>
+              <div class="dock-sep"></div>
+              <button id="btn-ink-undo" class="dock-btn" type="button" title="撤销 / Undo (⌘Z)">↶</button>
+              <button id="btn-ink-redo" class="dock-btn" type="button" title="重做 / Redo (⌘⇧Z)">↷</button>
+              <button id="btn-ink-clear" class="dock-btn danger" type="button" title="清空笔迹 / Clear Ink">🗑</button>
+              <button id="btn-ink-png" class="dock-btn" type="button" title="导出合成截图 PNG / Export PNG">📷</button>
+              <div class="dock-sep"></div>
+              <button id="btn-finger-draw" class="dock-pill" type="button" title="iPad 端默认 Apple Pencil 直写、手指操控模型；点此允许手指也书写">
+                <span data-i18n="pencilOnly">仅 Pencil 写</span>
+              </button>
+            </div>
+
+            <!-- Recording Countdown Overlay -->
+            <div id="countdown-overlay" class="countdown-overlay hidden">
+              <div id="countdown-num" class="countdown-num">3</div>
+            </div>
+          </div>
+
+          <!-- Subtle Floating Pill in Clean Stage Mode -->
+          <div id="clean-hud" class="clean-hud hidden">
+            <span id="clean-rec-indicator" class="clean-rec-badge hidden">● REC 00:00</span>
+            <button id="btn-clean-stop-rec" class="clean-hud-btn danger hidden" type="button" data-i18n="stopRec">停止录制</button>
+            <button id="btn-clean-ink-toggle" class="clean-hud-btn" type="button" data-i18n="toggleInk">✏️ 笔迹</button>
+            <button id="btn-exit-clean" class="clean-hud-btn" type="button" data-i18n="exitClean">退出纯净模式 (H)</button>
+          </div>
+        </section>
+
+        <!-- Right Parameter Studio (Populated by Active Model) -->
+        <aside id="controls-pane" class="controls-pane">
+          <div class="controls-scroll" id="model-controls"></div>
+        </aside>
+      </main>
+    </div>
+
+    <!-- Recording Settings Modal -->
+    <div id="record-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <h2 data-i18n="recStudioTitle">录屏工作台 / Screen Recording Studio</h2>
+            <p class="modal-sub" id="rec-format-badge">检测浏览器编码器中...</p>
+          </div>
+          <button id="btn-close-record-modal" class="close-x" type="button">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <div id="rec-ipad-banner" class="info-banner hidden"></div>
+
+          <div class="form-grid">
+            <div class="form-field">
+              <label data-i18n="recCaptureEngine">录制方式 Capture Mode</label>
+              <select id="rec-engine">
+                <option value="canvas-direct">零弹窗直录（舞台画布 + 手写层，推荐）</option>
+                <option value="region-capture">浏览器区域/整窗录屏（支持任意网页/面板）</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label data-i18n="recScope">录制范围 Target</label>
+              <select id="rec-scope">
+                <option value="stage">仅模型舞台 + 手写（纯净素材）</option>
+                <option value="full">完整工作区（舞台 + 参数面板）</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label data-i18n="recResolution">输出分辨率 Resolution</label>
+              <select id="rec-resolution">
+                <option value="720">720p HD (1280×720)</option>
+                <option value="1080" selected>1080p Full HD (1920×1080)</option>
+                <option value="1440">2K QHD (2560×1440)</option>
+                <option value="2160">4K UHD (3840×2160)</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label data-i18n="recAspect">视频画幅 Aspect Ratio</label>
+              <select id="rec-aspect">
+                <option value="16:9" selected>16:9 横屏（B站 / YouTube / 课堂）</option>
+                <option value="9:16">9:16 竖屏（小红书 / Shorts）</option>
+                <option value="free">自由画幅（跟随当前窗口）</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label data-i18n="recFps">帧率 Frame Rate</label>
+              <select id="rec-fps">
+                <option value="24">24 fps（电影感）</option>
+                <option value="30">30 fps（标准教学）</option>
+                <option value="60" selected>60 fps（丝滑动画）</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label data-i18n="recBitrate">画质码率 Bitrate</label>
+              <select id="rec-bitrate">
+                <option value="4000000">标准 Standard (4 Mbps)</option>
+                <option value="8000000" selected>高清 High (8 Mbps)</option>
+                <option value="16000000">超清 Ultra (16 Mbps)</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label data-i18n="recCountdown">开录倒计时 Countdown</label>
+              <select id="rec-countdown">
+                <option value="3" selected>3 秒倒计时</option>
+                <option value="0">立即开始</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label class="checkbox-label">
+                <input type="checkbox" id="rec-mic" />
+                <span data-i18n="recMic">同步录制麦克风人声 / Record Mic Audio</span>
+              </label>
+              <div id="mic-meter-wrap" class="mic-meter hidden">
+                <div id="mic-meter-bar" class="mic-meter-bar"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rec-tip" id="rec-tip-text"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button id="btn-ipad-clean-stage" class="action-btn" type="button" data-i18n="ipadCleanBtn">进入纯净舞台（配合系统录屏）</button>
+          <button id="btn-start-recording" class="record-btn large" type="button">
+            <span class="rec-dot"></span>
+            <span data-i18n="startRecNow">开始录制</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recording Preview & Download Modal -->
+    <div id="preview-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-card wide">
+        <div class="modal-header">
+          <div>
+            <h2 data-i18n="recDoneTitle">录制完成 / Recording Ready</h2>
+            <p class="modal-sub" id="preview-meta"></p>
+          </div>
+          <button id="btn-close-preview" class="close-x" type="button">✕</button>
+        </div>
+        <div class="modal-body">
+          <video id="preview-video" class="preview-video" controls playsinline></video>
+          <div class="preview-filename-row">
+            <label for="preview-filename" data-i18n="filename">文件名</label>
+            <input id="preview-filename" type="text" class="text-input" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button id="btn-discard-recording" class="action-btn" type="button" data-i18n="discard">丢弃</button>
+          <button id="btn-download-recording" class="primary-btn" type="button" data-i18n="downloadVideo">⬇ 保存录像到本地</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Snapshots Drawer Modal -->
+    <div id="snapshots-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <h2 data-i18n="snapshotsTitle">课堂快照存档 / Lesson Snapshots</h2>
+            <p class="modal-sub" data-i18n="snapshotsSub">同时保存「模型参数 + 手写笔迹 + 草稿区」，一键还原</p>
+          </div>
+          <button id="btn-close-snapshots" class="close-x" type="button">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="snapshot-create-row">
+            <input id="snapshot-name-input" type="text" class="text-input" placeholder="输入快照名称，如：例题2-水平伸缩陷阱..." />
+            <button id="btn-save-snapshot" class="primary-btn" type="button" data-i18n="saveSnapshot">保存当前状态</button>
+          </div>
+          <div id="snapshots-list" class="snapshots-list"></div>
+          <div class="snapshot-io-row">
+            <button id="btn-export-png-modal" class="action-btn" type="button" data-i18n="exportPng">📷 导出画面 PNG</button>
+            <button id="btn-export-json" class="action-btn" type="button" data-i18n="exportJson">⬇ 导出 JSON 备份</button>
+            <label class="action-btn file-btn">
+              <span data-i18n="importJson">⬆ 导入 JSON</span>
+              <input id="input-import-json" type="file" accept="application/json" hidden />
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script type="module" src="./core/shell.js"></script>
+</body>
+</html>
