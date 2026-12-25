@@ -97,6 +97,7 @@ export const UI_STRINGS = {
   toolHighlight: { en: 'Highlight', bi: '荧光笔' },
   toolEraser: { en: 'Eraser', bi: '橡皮' },
   toolLaser: { en: 'Laser', bi: '激光' },
+  clearNotes: { en: 'Clear Ink', bi: '清空笔记' },
   scratchpad: { en: 'Scratchpad', bi: '演草区' },
   snapshots: { en: 'Snapshots', bi: '快照' },
   record: { en: 'Record', bi: '录屏' },

@@ -147,10 +147,14 @@ class StudioShell {
     });
     document.getElementById('btn-ink-undo').addEventListener('click', () => this.ink.undo());
     document.getElementById('btn-ink-redo').addEventListener('click', () => this.ink.redo());
-    document.getElementById('btn-ink-clear').addEventListener('click', () => {
-      this.ink.clear();
-      this.showToast(getLang() === 'en' ? 'Ink cleared' : '已清空当前手写笔迹');
-    });
+    const clearAllInk = () => {
+      const hadStrokes = this.ink.clear();
+      this.showToast(hadStrokes
+        ? (getLang() === 'en' ? 'All notes cleared (Undo available)' : '已一键清空全部笔记（可按撤销恢复）')
+        : (getLang() === 'en' ? 'No notes to clear' : '当前没有手写笔记'));
+    };
+    document.getElementById('btn-ink-clear').addEventListener('click', clearAllInk);
+    document.getElementById('btn-header-clear-ink').addEventListener('click', clearAllInk);
     document.getElementById('btn-ink-png').addEventListener('click', () => {
       this.ink.exportCompositePNG(this.activeModelMeta?.id || 'model');
       this.showToast(getLang() === 'en' ? 'PNG exported' : '已导出合成截图 PNG');
@@ -407,6 +411,7 @@ class StudioShell {
     }
     this.els.modelStage.innerHTML = '';
     this.els.modelControls.innerHTML = '';
+    this.ink.setViewportAdapter(null);
     this.ink.setStrokes([]);
     this.ink.resetViewport();
 
@@ -420,7 +425,9 @@ class StudioShell {
       stageEl: this.els.modelStage,
       controlsEl: this.els.modelControls,
       toast: (msg) => this.showToast(msg),
+      onViewportChange: () => this.ink.notifyViewportChanged(),
     });
+    this.ink.setViewportAdapter(this.activeModelInstance?.viewportAdapter || null);
     setTimeout(() => this.triggerResize(), 40);
   }
 

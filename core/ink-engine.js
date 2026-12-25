@@ -1,9 +1,12 @@
-// core/ink-engine.js — Apple Pencil pressure-sensitive & mouse handwriting engine
-// Supports: Pen, Highlighter, Stroke Eraser, Fading Laser Pointer, Anchored Strokes (stage vs scratchpad),
-// Smart Apple Pencil Auto-Draw (Pencil writes even in Interact mode while Finger manipulates the model!),
-// Undo/Redo, Snapshots serialization, and Composite PNG export.
+// core/ink-engine.js — Ultra-low-latency Apple Pencil & Mouse Handwriting Engine
+// Features:
+// - Instant rapid disconnected strokes on iPadOS Safari (kills 300ms double-tap/Scribble delay via capture-phase touchstart preventDefault + O(1) incremental pen drawing)
+// - Pen, Highlighter, Stroke Eraser, Fading Laser Pointer
+// - Anchored Strokes: 'world' (Desmos-style infinite math coordinates), 'stage' (normalized), 'scratchpad' (normalized)
+// - Smart Apple Pencil Auto-Draw (Pencil writes even in Interact mode) + Two-Finger Pinch-Zoom & Pan
+// - Undo/Redo, Snapshots serialization, and 2x Composite PNG export.
 
-import { getPalette, getLang, t, UI_STRINGS } from './theme-i18n.js';
+import { getPalette, t, UI_STRINGS } from './theme-i18n.js';
 
 export class InkEngine {
   constructor({ stageFrameEl, cameraEl, modelStageEl, scratchpadEl, inkCanvasEl, inkDockEl, zoomPillEl, zoomLabelEl, resetZoomBtnEl, onToolChange }) {
@@ -12,7 +15,7 @@ export class InkEngine {
     this.modelStageEl = modelStageEl;
     this.scratchpadEl = scratchpadEl;
     this.canvas = inkCanvasEl;
-    this.ctx = inkCanvasEl.getContext('2d');
+    this.ctx = inkCanvasEl.getContext('2d', { desynchronized: true }) || inkCanvasEl.getContext('2d');
     this.inkDockEl = inkDockEl;
     this.zoomPillEl = zoomPillEl;
     this.zoomLabelEl = zoomLabelEl;
@@ -22,9 +25,12 @@ export class InkEngine {
     this.tool = 'interact'; // 'interact' | 'pen' | 'highlighter' | 'eraser' | 'laser'
     this.color = getPalette().inkDefault;
     this.penSize = 3.8;
-    this.fingerDraw = false; // On iPad: false = Apple Pencil writes & Finger manipulates / 2-finger zooms+pans
+    this.fingerDraw = false; // On iPad: false = Apple Pencil writes & 2-finger zooms+pans
 
-    // Viewport camera state (for 2-finger pinch zoom & pan in Pencil-Only mode)
+    // Optional infinite-world viewport adapter (e.g. Desmos-style graphing models)
+    this.viewportAdapter = null;
+
+    // Fallback CSS camera state (for non-graph models like Braess's Paradox)
     this.view = { x: 0, y: 0, scale: 1 };
     this.touchPoints = new Map();
     this.pinchPrev = null;
@@ -35,6 +41,9 @@ export class InkEngine {
     this.activePointerId = null;
     this.isPenOverride = false; // true when Apple Pencil writes during 'interact' mode
     this.strokeStartTs = 0;
+
+    // RAF coalescing for full redraws (highlighter, eraser, pan/zoom)
+    this.redrawScheduled = false;
 
     // Laser pointer ephemeral trail
     this.laserPoints = [];
@@ -48,6 +57,21 @@ export class InkEngine {
     this.buildColorSwatches();
     this.resize();
     this.applyViewportTransform();
+  }
+
+  setViewportAdapter(adapter) {
+    this.viewportAdapter = adapter || null;
+    this.view = { x: 0, y: 0, scale: 1 };
+    if (this.cameraEl && this.cameraEl !== this.stageFrameEl) {
+      this.cameraEl.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
+    }
+    this.updateZoomPill();
+    this.scheduleRedraw();
+  }
+
+  notifyViewportChanged() {
+    this.updateZoomPill();
+    this.scheduleRedraw();
   }
 
   bindEvents() {
@@ -65,14 +89,32 @@ export class InkEngine {
     this.stageFrameEl.addEventListener('gesturechange', preventSafariGesture, { passive: false });
     this.stageFrameEl.addEventListener('gestureend', preventSafariGesture, { passive: false });
 
-    // Capture-phase: (1) Apple Pencil auto-draw in interact mode, (2) Two-finger pinch-zoom & pan
+    // CRITICAL iPadOS Safari Fix for rapid disconnected Apple Pencil strokes (e.g. "=", "≠", "x", Chinese):
+    // Calling preventDefault() on capture-phase touchstart for stylus / multi-touch / active ink tool
+    // completely disables Safari's 300ms double-tap, text-selection, callout, and Scribble delay!
+    const blockSafariTouchDelay = (e) => {
+      if (e.target.closest('.ink-dock') || e.target.closest('.viewport-zoom-pill') || e.target.closest('.scratchpad-header')) return;
+      let hasStylus = false;
+      for (let i = 0; i < e.touches.length; i++) {
+        if (e.touches[i].touchType === 'stylus') {
+          hasStylus = true;
+          break;
+        }
+      }
+      if (hasStylus || e.touches.length >= 2 || this.tool !== 'interact') {
+        e.preventDefault();
+      }
+    };
+    this.stageFrameEl.addEventListener('touchstart', blockSafariTouchDelay, { passive: false, capture: true });
+    this.stageFrameEl.addEventListener('touchmove', blockSafariTouchDelay, { passive: false, capture: true });
+
+    // Capture-phase: (1) Two-finger pinch-zoom & pan, (2) Apple Pencil instant draw in any mode
     this.stageFrameEl.addEventListener('pointerdown', (e) => {
       if (e.target.closest('.ink-dock') || e.target.closest('.viewport-zoom-pill') || e.target.closest('.scratchpad-header')) return;
 
       if (e.pointerType === 'touch') {
         this.touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (this.touchPoints.size >= 2) {
-          // Enter two-finger zoom/pan cleanly
           this.stageFrameEl.dataset.pinching = '1';
           // Cancel accidental touch stroke started just before second finger landed
           if (this.activeStroke && !this.activeStroke.isPen && (performance.now() - this.strokeStartTs < 240)) {
@@ -80,7 +122,7 @@ export class InkEngine {
               this.strokes.pop();
             }
             this.finishDrawing();
-            this.redraw();
+            this.scheduleRedraw();
           }
           this.pinchPrev = this.computePinchMetrics();
           e.preventDefault();
@@ -89,22 +131,25 @@ export class InkEngine {
         }
       }
 
-      if (this.tool === 'interact' && e.pointerType === 'pen') {
-        this.isPenOverride = true;
+      // Apple Pencil: always start drawing immediately in capture phase (zero bubbling/hit-test delay!)
+      if (e.pointerType === 'pen') {
+        const effectiveTool = this.tool === 'interact' ? 'pen' : this.tool;
+        this.isPenOverride = this.tool === 'interact';
         e.preventDefault();
         e.stopPropagation();
-        this.startDrawing(e, 'pen');
+        this.startDrawing(e, effectiveTool);
       }
     }, { capture: true });
 
-    // Standard drawing on ink-canvas when a drawing tool is active
+    // Standard drawing on ink-canvas for mouse & optional finger draw when a drawing tool is active
     this.canvas.addEventListener('pointerdown', (e) => {
       if (this.tool === 'interact') return;
+      if (e.pointerType === 'pen') return; // Already handled in capture phase above
       if (this.touchPoints.size >= 2) {
         e.preventDefault();
         return;
       }
-      // Palm / finger rejection in Pencil-Only mode (prevent default so Safari passes 2-finger pinch cleanly)
+      // Palm / single-finger rejection in Pencil-Only mode
       if (e.pointerType === 'touch' && !this.fingerDraw) {
         e.preventDefault();
         return;
@@ -121,6 +166,11 @@ export class InkEngine {
         e.preventDefault();
         const factor = Math.exp(-e.deltaY * 0.008);
         this.zoomAtClientPoint(e.clientX, e.clientY, factor);
+      } else if (this.viewportAdapter) {
+        // On infinite Desmos graph, wheel in pen mode zooms smoothly too!
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.09 : 0.917;
+        this.zoomAtClientPoint(e.clientX, e.clientY, factor);
       } else if (this.isViewportTransformed()) {
         e.preventDefault();
         this.panBy(-e.deltaX, -e.deltaY);
@@ -135,21 +185,33 @@ export class InkEngine {
           const cur = this.computePinchMetrics();
           if (this.pinchPrev && this.pinchPrev.dist > 8 && cur.dist > 8) {
             const factor = cur.dist / this.pinchPrev.dist;
-            const frameRect = this.stageFrameEl.getBoundingClientRect();
-            const prevFocalX = this.pinchPrev.midX - frameRect.left;
-            const prevFocalY = this.pinchPrev.midY - frameRect.top;
-            const localX = (prevFocalX - this.view.x) / this.view.scale;
-            const localY = (prevFocalY - this.view.y) / this.view.scale;
+            if (this.viewportAdapter) {
+              const stageRect = this.modelStageEl.getBoundingClientRect();
+              this.viewportAdapter.panZoom(
+                this.pinchPrev.midX - stageRect.left,
+                this.pinchPrev.midY - stageRect.top,
+                cur.midX - stageRect.left,
+                cur.midY - stageRect.top,
+                factor
+              );
+              this.notifyViewportChanged();
+            } else {
+              const frameRect = this.stageFrameEl.getBoundingClientRect();
+              const prevFocalX = this.pinchPrev.midX - frameRect.left;
+              const prevFocalY = this.pinchPrev.midY - frameRect.top;
+              const localX = (prevFocalX - this.view.x) / this.view.scale;
+              const localY = (prevFocalY - this.view.y) / this.view.scale;
 
-            const nextScale = Math.max(0.5, Math.min(4.0, this.view.scale * factor));
-            const nextFocalX = cur.midX - frameRect.left;
-            const nextFocalY = cur.midY - frameRect.top;
+              const nextScale = Math.max(0.5, Math.min(4.0, this.view.scale * factor));
+              const nextFocalX = cur.midX - frameRect.left;
+              const nextFocalY = cur.midY - frameRect.top;
 
-            this.view.scale = nextScale;
-            this.view.x = nextFocalX - localX * nextScale;
-            this.view.y = nextFocalY - localY * nextScale;
-            this.clampViewport();
-            this.applyViewportTransform();
+              this.view.scale = nextScale;
+              this.view.x = nextFocalX - localX * nextScale;
+              this.view.y = nextFocalY - localY * nextScale;
+              this.clampViewport();
+              this.applyViewportTransform();
+            }
           }
           this.pinchPrev = cur;
           return;
@@ -193,6 +255,9 @@ export class InkEngine {
   }
 
   isViewportTransformed() {
+    if (this.viewportAdapter) {
+      return this.viewportAdapter.isTransformed();
+    }
     return Math.abs(this.view.scale - 1) > 0.015 || Math.abs(this.view.x) > 2 || Math.abs(this.view.y) > 2;
   }
 
@@ -207,6 +272,12 @@ export class InkEngine {
   }
 
   zoomAtClientPoint(clientX, clientY, factor) {
+    if (this.viewportAdapter) {
+      const stageRect = this.modelStageEl.getBoundingClientRect();
+      this.viewportAdapter.zoomAt(clientX - stageRect.left, clientY - stageRect.top, factor);
+      this.notifyViewportChanged();
+      return;
+    }
     const frameRect = this.stageFrameEl.getBoundingClientRect();
     const focalX = clientX - frameRect.left;
     const focalY = clientY - frameRect.top;
@@ -221,6 +292,11 @@ export class InkEngine {
   }
 
   panBy(dx, dy) {
+    if (this.viewportAdapter) {
+      this.viewportAdapter.panBy(dx, dy);
+      this.notifyViewportChanged();
+      return;
+    }
     this.view.x += dx;
     this.view.y += dy;
     this.clampViewport();
@@ -228,20 +304,32 @@ export class InkEngine {
   }
 
   resetViewport() {
+    if (this.viewportAdapter) {
+      this.viewportAdapter.resetView();
+      this.notifyViewportChanged();
+      return;
+    }
     this.view = { x: 0, y: 0, scale: 1 };
     this.applyViewportTransform();
   }
 
-  applyViewportTransform() {
-    if (this.cameraEl && this.cameraEl !== this.stageFrameEl) {
-      this.cameraEl.style.transform = `translate3d(${this.view.x}px, ${this.view.y}px, 0) scale(${this.view.scale})`;
-    }
+  updateZoomPill() {
+    const pct = this.viewportAdapter
+      ? this.viewportAdapter.getZoomPercent()
+      : Math.round(this.view.scale * 100);
     if (this.zoomLabelEl) {
-      this.zoomLabelEl.textContent = `${Math.round(this.view.scale * 100)}%`;
+      this.zoomLabelEl.textContent = `${pct}%`;
     }
     if (this.zoomPillEl) {
       this.zoomPillEl.classList.toggle('hidden', !this.isViewportTransformed());
     }
+  }
+
+  applyViewportTransform() {
+    if (!this.viewportAdapter && this.cameraEl && this.cameraEl !== this.stageFrameEl) {
+      this.cameraEl.style.transform = `translate3d(${this.view.x}px, ${this.view.y}px, 0) scale(${this.view.scale})`;
+    }
+    this.updateZoomPill();
   }
 
   buildColorSwatches() {
@@ -323,8 +411,12 @@ export class InkEngine {
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.clampViewport();
-    this.applyViewportTransform();
+    if (!this.viewportAdapter) {
+      this.clampViewport();
+      this.applyViewportTransform();
+    } else {
+      this.updateZoomPill();
+    }
     this.redraw();
   }
 
@@ -346,6 +438,13 @@ export class InkEngine {
   }
 
   clientToLocal(clientX, clientY) {
+    if (this.viewportAdapter) {
+      const frameRect = this.stageFrameEl.getBoundingClientRect();
+      return {
+        x: clientX - frameRect.left,
+        y: clientY - frameRect.top,
+      };
+    }
     const camRect = this.cameraEl.getBoundingClientRect();
     const s = this.view.scale || 1;
     return {
@@ -361,10 +460,41 @@ export class InkEngine {
         return 'scratchpad';
       }
     }
-    return 'stage';
+    return this.viewportAdapter ? 'world' : 'stage';
+  }
+
+  localToStrokePoint(anchor, localX, localY, pressure) {
+    if (anchor === 'world' && this.viewportAdapter) {
+      const box = this.getAnchorBox('stage');
+      const wpt = this.viewportAdapter.screenToWorld(localX - box.left, localY - box.top);
+      return { wx: wpt.x, wy: wpt.y, p: pressure };
+    }
+    const box = this.getAnchorBox(anchor);
+    return {
+      nx: (localX - box.left) / box.width,
+      ny: (localY - box.top) / box.height,
+      p: pressure,
+    };
+  }
+
+  strokePointToLocal(anchor, pt, box) {
+    if (anchor === 'world' && this.viewportAdapter && pt.wx !== undefined) {
+      const sp = this.viewportAdapter.worldToScreen(pt.wx, pt.wy);
+      return { x: box.left + sp.x, y: box.top + sp.y, p: pt.p ?? 0.65 };
+    }
+    return {
+      x: box.left + (pt.nx ?? 0) * box.width,
+      y: box.top + (pt.ny ?? 0) * box.height,
+      p: pt.p ?? 0.65,
+    };
   }
 
   startDrawing(e, effectiveTool) {
+    // Always finalize any previous dangling stroke so rapid strokes ("=", "≠", "x") never block!
+    if (this.activePointerId !== null && this.activePointerId !== e.pointerId) {
+      this.finishDrawing();
+    }
+
     this.activePointerId = e.pointerId;
     this.strokeStartTs = performance.now();
     const local = this.clientToLocal(e.clientX, e.clientY);
@@ -382,9 +512,7 @@ export class InkEngine {
     }
 
     const anchor = this.detectAnchor(local.x, local.y);
-    const box = this.getAnchorBox(anchor);
-    const nx = (local.x - box.left) / box.width;
-    const ny = (local.y - box.top) / box.height;
+    const pt = this.localToStrokePoint(anchor, local.x, local.y, pressure);
 
     this.activeStroke = {
       tool: effectiveTool, // 'pen' | 'highlighter'
@@ -392,52 +520,103 @@ export class InkEngine {
       size: effectiveTool === 'highlighter' ? this.penSize * 4.8 : this.penSize,
       isPen: e.pointerType === 'pen',
       anchor,
-      points: [{ nx, ny, p: pressure }],
+      points: [pt],
+      _lastLocal: { x: local.x, y: local.y, p: pressure },
     };
     this.strokes.push(this.activeStroke);
     this.redoStack = [];
-    this.redraw();
+
+    if (effectiveTool === 'pen') {
+      // O(1) instant dot on canvas — zero full-canvas clear/redraw lag!
+      const ctx = this.ctx;
+      const r = (this.activeStroke.size * (this.activeStroke.isPen ? 0.5 + pressure * 0.85 : 1)) / 2;
+      ctx.save();
+      this.clipToStrokeAnchor(ctx, anchor);
+      ctx.fillStyle = this.activeStroke.color;
+      ctx.beginPath();
+      ctx.arc(local.x, local.y, Math.max(1, r), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      this.scheduleRedraw();
+    }
   }
 
   continueDrawing(e) {
     const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     const effectiveTool = this.isPenOverride ? 'pen' : this.tool;
 
-    for (const ev of events) {
-      const local = this.clientToLocal(ev.clientX, ev.clientY);
-
-      if (effectiveTool === 'laser') {
-        this.laserPoints.push({ x: local.x, y: local.y, ts: performance.now() });
-        this.startLaserLoop();
-        continue;
+    if (effectiveTool === 'laser') {
+      const now = performance.now();
+      for (const ev of events) {
+        const local = this.clientToLocal(ev.clientX, ev.clientY);
+        this.laserPoints.push({ x: local.x, y: local.y, ts: now });
       }
-
-      if (effectiveTool === 'eraser') {
-        this.eraseAt(local.x, local.y);
-        continue;
-      }
-
-      if (!this.activeStroke) continue;
-      const box = this.getAnchorBox(this.activeStroke.anchor);
-      const nx = (local.x - box.left) / box.width;
-      const ny = (local.y - box.top) / box.height;
-      const pressure = ev.pointerType === 'pen' ? Math.max(0.15, ev.pressure || 0.5) : 0.65;
-
-      const pts = this.activeStroke.points;
-      const last = pts[pts.length - 1];
-      const dx = (nx - last.nx) * box.width;
-      const dy = (ny - last.ny) * box.height;
-      if (dx * dx + dy * dy >= 1.5) {
-        pts.push({ nx, ny, p: pressure });
-      }
+      this.startLaserLoop();
+      return;
     }
 
-    if (effectiveTool !== 'laser') {
-      this.redraw();
+    if (effectiveTool === 'eraser') {
+      for (const ev of events) {
+        const local = this.clientToLocal(ev.clientX, ev.clientY);
+        this.eraseAt(local.x, local.y);
+      }
+      return;
+    }
+
+    const stroke = this.activeStroke;
+    if (!stroke) return;
+
+    const ctx = this.ctx;
+    const isPenTool = stroke.tool === 'pen';
+    let drewIncrement = false;
+
+    if (isPenTool) {
+      ctx.save();
+      this.clipToStrokeAnchor(ctx, stroke.anchor);
+      ctx.strokeStyle = stroke.color;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+    }
+
+    for (const ev of events) {
+      const local = this.clientToLocal(ev.clientX, ev.clientY);
+      const prev = stroke._lastLocal;
+      const dx = local.x - prev.x;
+      const dy = local.y - prev.y;
+      if (dx * dx + dy * dy < 1.2) continue;
+
+      const pressure = stroke.isPen ? Math.max(0.15, ev.pressure || e.pressure || 0.5) : 0.65;
+      const pt = this.localToStrokePoint(stroke.anchor, local.x, local.y, pressure);
+      stroke.points.push(pt);
+
+      if (isPenTool) {
+        // O(1) incremental segment draw directly onto canvas!
+        const pAvg = (prev.p + pressure) * 0.5;
+        ctx.lineWidth = stroke.isPen
+          ? Math.max(1, stroke.size * (0.45 + pAvg * 0.95))
+          : stroke.size;
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(local.x, local.y);
+        ctx.stroke();
+        drewIncrement = true;
+      }
+
+      stroke._lastLocal = { x: local.x, y: local.y, p: pressure };
+    }
+
+    if (isPenTool) {
+      ctx.restore();
+    } else if (!drewIncrement) {
+      this.scheduleRedraw();
     }
   }
 
   finishDrawing() {
+    if (this.activeStroke) {
+      delete this.activeStroke._lastLocal;
+    }
     this.activeStroke = null;
     this.activePointerId = null;
     this.isPenOverride = false;
@@ -453,13 +632,11 @@ export class InkEngine {
         kept.push(stroke);
         continue;
       }
-      const box = this.getAnchorBox(stroke.anchor);
+      const box = this.getAnchorBox(stroke.anchor === 'scratchpad' ? 'scratchpad' : 'stage');
       let hit = false;
       for (let i = 0; i < stroke.points.length; i++) {
-        const pt = stroke.points[i];
-        const px = box.left + pt.nx * box.width;
-        const py = box.top + pt.ny * box.height;
-        if (Math.hypot(px - x, py - y) <= threshold + stroke.size * 0.4) {
+        const p = this.strokePointToLocal(stroke.anchor, stroke.points[i], box);
+        if (Math.hypot(p.x - x, p.y - y) <= threshold + stroke.size * 0.4) {
           hit = true;
           break;
         }
@@ -474,7 +651,7 @@ export class InkEngine {
 
     if (changed) {
       this.strokes = kept;
-      this.redraw();
+      this.scheduleRedraw();
     }
   }
 
@@ -491,6 +668,22 @@ export class InkEngine {
       }
     };
     this.laserRaf = requestAnimationFrame(step);
+  }
+
+  scheduleRedraw() {
+    if (this.redrawScheduled) return;
+    this.redrawScheduled = true;
+    requestAnimationFrame(() => {
+      this.redrawScheduled = false;
+      this.redraw();
+    });
+  }
+
+  clipToStrokeAnchor(ctx, anchor) {
+    const box = this.getAnchorBox(anchor === 'scratchpad' ? 'scratchpad' : 'stage');
+    ctx.beginPath();
+    ctx.rect(box.left, box.top, box.width, box.height);
+    ctx.clip();
   }
 
   redraw() {
@@ -540,15 +733,12 @@ export class InkEngine {
     }
     const pts = stroke.points;
     if (!pts || pts.length === 0) return;
-    const box = this.getAnchorBox(stroke.anchor);
+    const box = this.getAnchorBox(stroke.anchor === 'scratchpad' ? 'scratchpad' : 'stage');
 
-    const toXY = (pt) => ({
-      x: box.left + pt.nx * box.width,
-      y: box.top + pt.ny * box.height,
-      p: pt.p ?? 0.65,
-    });
+    const toXY = (pt) => this.strokePointToLocal(stroke.anchor, pt, box);
 
     ctx.save();
+    this.clipToStrokeAnchor(ctx, stroke.anchor);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -577,7 +767,6 @@ export class InkEngine {
       return;
     }
 
-    // Pen: pressure-sensitive segments for Apple Pencil, smooth quadratic curve for mouse
     ctx.strokeStyle = stroke.color;
     ctx.fillStyle = stroke.color;
 
@@ -636,14 +825,15 @@ export class InkEngine {
   }
 
   clear() {
-    if (this.strokes.length === 0) return;
+    if (this.strokes.length === 0) return false;
     this.redoStack.push(...this.strokes);
     this.strokes = [];
     this.redraw();
+    return true;
   }
 
   getStrokes() {
-    return JSON.parse(JSON.stringify(this.strokes));
+    return JSON.parse(JSON.stringify(this.strokes.map(({ _lastLocal, ...rest }) => rest)));
   }
 
   setStrokes(strokes) {
@@ -666,7 +856,6 @@ export class InkEngine {
       return;
     }
 
-    // Fit stageFrame into outW x outH cleanly (contain)
     const scale = Math.min(outW / frameW, outH / frameH);
     const drawW = frameW * scale;
     const drawH = frameH * scale;
@@ -678,9 +867,10 @@ export class InkEngine {
     outCtx.rect(0, 0, drawW, drawH);
     outCtx.clip();
 
-    // Apply current viewport camera pan & zoom
-    outCtx.translate(this.view.x * scale, this.view.y * scale);
-    outCtx.scale(this.view.scale, this.view.scale);
+    if (!this.viewportAdapter) {
+      outCtx.translate(this.view.x * scale, this.view.y * scale);
+      outCtx.scale(this.view.scale, this.view.scale);
+    }
 
     // 1. Draw any <canvas> elements inside modelStage
     const stageLeft = this.modelStageEl.offsetLeft;

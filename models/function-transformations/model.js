@@ -303,9 +303,37 @@ const DEFAULT_STATE = {
   combOrder: 'shift-first', // 'shift-first' (f(x+p) then f(bx+p)) | 'stretch-first' (f(bx) then f(b(x+p/b)))
   showIntermediate: true,
   zoom: 1.0,
+  viewCenterX: 0,
+  viewCenterY: 0.6,
 };
 
-export function createModel({ stageEl, controlsEl, toast }) {
+function computeNiceStep(pxPerUnit) {
+  const targetPx = 78;
+  const raw = targetPx / Math.max(1e-9, pxPerUnit);
+  const exp = Math.floor(Math.log10(raw));
+  const pow = Math.pow(10, exp);
+  const norm = raw / pow;
+  let mult, subDivs;
+  if (norm < 1.5) { mult = 1; subDivs = 5; }
+  else if (norm < 3.5) { mult = 2; subDivs = 4; }
+  else if (norm < 7.5) { mult = 5; subDivs = 5; }
+  else { mult = 10; subDivs = 5; }
+  return { major: mult * pow, subDivs };
+}
+
+function formatAxisTick(val, majorStep) {
+  if (Math.abs(val) < majorStep * 1e-6) return '0';
+  const absV = Math.abs(val);
+  if (absV >= 1e5 || (absV > 0 && absV < 1e-3)) {
+    return val.toExponential(1).replace(/\.0e/, 'e').replace('+', '');
+  }
+  const decimals = Math.max(0, -Math.floor(Math.log10(majorStep)) + 1);
+  const fixed = val.toFixed(Math.min(8, decimals));
+  return fixed.includes('.') ? fixed.replace(/0+$/, '').replace(/\.$/, '') : fixed;
+}
+
+export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
+  const notifyView = onViewportChange || (() => {});
   const state = { ...DEFAULT_STATE };
   let playing = false;
   let animClock = 0;
@@ -363,26 +391,115 @@ export function createModel({ stageEl, controlsEl, toast }) {
   ro.observe(stageEl);
 
   function getGraphMetrics() {
-    const scale = Math.min(width / 14.5, height / 12.5) * state.zoom;
+    const baseScale = Math.min(width / 14.5, height / 12.5);
+    const scale = baseScale * state.zoom;
     return {
+      baseScale,
       scale,
-      ox: width * 0.5,
-      oy: height * 0.55,
+      cx: width * 0.5,
+      cy: height * 0.5,
+    };
+  }
+
+  function worldToScreen(wx, wy) {
+    const { scale, cx, cy } = getGraphMetrics();
+    return {
+      x: cx + (wx - state.viewCenterX) * scale,
+      y: cy - (wy - state.viewCenterY) * scale,
+    };
+  }
+
+  function screenToWorld(sx, sy) {
+    const { scale, cx, cy } = getGraphMetrics();
+    return {
+      x: state.viewCenterX + (sx - cx) / scale,
+      y: state.viewCenterY - (sy - cy) / scale,
+    };
+  }
+
+  function clientToLocalStage(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: rect.width ? (clientX - rect.left) * (width / rect.width) : 0,
+      y: rect.height ? (clientY - rect.top) * (height / rect.height) : 0,
     };
   }
 
   function clientToMath(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    const lx = rect.width ? (clientX - rect.left) * (width / rect.width) : 0;
-    const ly = rect.height ? (clientY - rect.top) * (height / rect.height) : 0;
-    const { scale, ox, oy } = getGraphMetrics();
-    return {
-      x: (lx - ox) / scale,
-      y: (oy - ly) / scale,
-    };
+    const loc = clientToLocalStage(clientX, clientY);
+    return screenToWorld(loc.x, loc.y);
   }
 
-  // Direct Canvas Interaction: Drag to shift OR stretch curves + Wheel to zoom + Double-click reset zoom
+  function evalActiveCurveY(x) {
+    const f = getActiveFunc();
+    if (state.studioTab === 'single') {
+      const m = SINGLE_MODES[state.modeIdx];
+      if (state.modeIdx === 5) {
+        const denom = 1 - 2 * state.param;
+        if (Math.abs(denom) < 0.05) return NaN;
+        return f.fn(x / denom);
+      }
+      return m.evalY(f.fn, x, state.param);
+    }
+    const safeB = Math.abs(state.combB) < 0.05 ? (state.combB >= 0 ? 0.05 : -0.05) : state.combB;
+    return state.combA * f.fn(safeB * x + state.combP) + state.combD;
+  }
+
+  function isNearActiveCurve(sx, sy, hitRadiusPx = 34) {
+    const { scale } = getGraphMetrics();
+    let minD = Infinity;
+    for (let dx = -hitRadiusPx; dx <= hitRadiusPx; dx += 4) {
+      const sampleX = screenToWorld(sx + dx, sy).x;
+      const sampleY = evalActiveCurveY(sampleX);
+      if (!Number.isFinite(sampleY)) continue;
+      const sp = worldToScreen(sampleX, sampleY);
+      const d = Math.hypot(sp.x - sx, sp.y - sy);
+      if (d < minD) minD = d;
+      if (minD <= hitRadiusPx) return true;
+    }
+    return minD <= hitRadiusPx;
+  }
+
+  function zoomAtLocal(sx, sy, factor) {
+    const before = screenToWorld(sx, sy);
+    state.zoom = Math.max(0.0005, Math.min(1000, state.zoom * factor));
+    const { scale, cx, cy } = getGraphMetrics();
+    state.viewCenterX = before.x - (sx - cx) / scale;
+    state.viewCenterY = before.y + (sy - cy) / scale;
+    draw();
+    notifyView();
+  }
+
+  function panByLocal(dxPx, dyPx) {
+    const { scale } = getGraphMetrics();
+    state.viewCenterX -= dxPx / scale;
+    state.viewCenterY += dyPx / scale;
+    draw();
+    notifyView();
+  }
+
+  function panZoomLocal(prevX, prevY, nextX, nextY, factor) {
+    const worldAtPrev = screenToWorld(prevX, prevY);
+    state.zoom = Math.max(0.0005, Math.min(1000, state.zoom * factor));
+    const { scale, cx, cy } = getGraphMetrics();
+    state.viewCenterX = worldAtPrev.x - (nextX - cx) / scale;
+    state.viewCenterY = worldAtPrev.y + (nextY - cy) / scale;
+    draw();
+    notifyView();
+  }
+
+  function resetCameraView() {
+    state.zoom = DEFAULT_STATE.zoom;
+    state.viewCenterX = DEFAULT_STATE.viewCenterX;
+    state.viewCenterY = DEFAULT_STATE.viewCenterY;
+    draw();
+    notifyView();
+  }
+
+  // Direct Canvas Interaction:
+  // - Drag near curve => transform curve (shift & stretch!)
+  // - Drag empty space => Desmos-style infinite pan!
+  // - Scroll wheel => zoom centered on cursor with auto-adaptive axis scales!
   let dragging = false;
   let dragStart = null;
   const stageFrameEl = stageEl.closest('.stage-frame');
@@ -392,24 +509,28 @@ export function createModel({ stageEl, controlsEl, toast }) {
     if (e.isPrimary === false || stageFrameEl?.dataset.pinching === '1') return;
     dragging = true;
     canvas.style.cursor = 'grabbing';
-    const startMath = clientToMath(e.clientX, e.clientY);
+    const local = clientToLocalStage(e.clientX, e.clientY);
+    const startMath = screenToWorld(local.x, local.y);
     const f = getActiveFunc();
 
-    // Detect if user grabbed close to the curve for physically exact stretch anchoring
+    const canDragCurve = state.studioTab === 'combined' || (state.modeIdx >= 0 && state.modeIdx <= 3);
+    const nearCurve = canDragCurve && isNearActiveCurve(local.x, local.y, 38);
+
+    let dragKind = nearCurve ? 'curve' : 'pan';
     let anchorMode = 'relative';
     let baseYAtGrab = NaN;
     let u0AtGrab = NaN;
 
-    if (state.studioTab === 'single' && state.modeIdx === 2) {
+    if (dragKind === 'curve' && state.studioTab === 'single' && state.modeIdx === 2) {
       const by = f.fn(startMath.x);
-      if (Number.isFinite(by) && Math.abs(by) >= 0.35 && Math.abs(startMath.y - state.param * by) <= 2.2) {
+      if (Number.isFinite(by) && Math.abs(by) >= 0.3) {
         anchorMode = 'exact-y';
         baseYAtGrab = by;
       }
-    } else if (state.studioTab === 'single' && state.modeIdx === 3) {
+    } else if (dragKind === 'curve' && state.studioTab === 'single' && state.modeIdx === 3) {
       const u0 = state.param * startMath.x;
       const cy = f.fn(u0);
-      if (Math.abs(startMath.x) >= 0.35 && Number.isFinite(cy) && Math.abs(startMath.y - cy) <= 2.2) {
+      if (Math.abs(startMath.x) >= 0.3 && Number.isFinite(cy)) {
         anchorMode = 'exact-x';
         u0AtGrab = u0;
       }
@@ -417,8 +538,13 @@ export function createModel({ stageEl, controlsEl, toast }) {
 
     dragStart = {
       pointerId: e.pointerId,
+      dragKind,
+      localX: local.x,
+      localY: local.y,
       mathX: startMath.x,
       mathY: startMath.y,
+      viewCenterX: state.viewCenterX,
+      viewCenterY: state.viewCenterY,
       param: state.param,
       combP: state.combP,
       combD: state.combD,
@@ -436,19 +562,29 @@ export function createModel({ stageEl, controlsEl, toast }) {
       canvas.style.cursor = 'grab';
       return;
     }
-    const cur = clientToMath(e.clientX, e.clientY);
+
+    const local = clientToLocalStage(e.clientX, e.clientY);
+    if (dragStart.dragKind === 'pan') {
+      const { scale } = getGraphMetrics();
+      state.viewCenterX = dragStart.viewCenterX - (local.x - dragStart.localX) / scale;
+      state.viewCenterY = dragStart.viewCenterY + (local.y - dragStart.localY) / scale;
+      draw();
+      notifyView();
+      return;
+    }
+
+    const cur = screenToWorld(local.x, local.y);
     const dxUnits = cur.x - dragStart.mathX;
     const dyUnits = cur.y - dragStart.mathY;
 
     if (state.studioTab === 'single') {
       if (state.modeIdx === 0) {
         playing = false; targetAnim = null;
-        state.param = Math.max(-8, Math.min(8, Math.round((dragStart.param + dyUnits) * 20) / 20));
+        state.param = Math.round((dragStart.param + dyUnits) * 20) / 20;
         syncSlidersLite();
       } else if (state.modeIdx === 1) {
         playing = false; targetAnim = null;
-        // f(x + a) shifts by -a, so dragging right (+dx) decreases a
-        state.param = Math.max(-8, Math.min(8, Math.round((dragStart.param - dxUnits) * 20) / 20));
+        state.param = Math.round((dragStart.param - dxUnits) * 20) / 20;
         syncSlidersLite();
       } else if (state.modeIdx === 2) {
         playing = false; targetAnim = null;
@@ -459,15 +595,15 @@ export function createModel({ stageEl, controlsEl, toast }) {
           const dir = dragStart.mathY >= 0 ? 1 : -1;
           nextA = dragStart.param + dir * dyUnits * 0.4;
         }
-        state.param = Math.max(0.15, Math.min(4.0, Math.round(nextA * 50) / 50));
+        state.param = Math.max(0.1, Math.min(8.0, Math.round(nextA * 50) / 50));
         syncSlidersLite();
       } else if (state.modeIdx === 3) {
         playing = false; targetAnim = null;
         let nextA;
         if (dragStart.anchorMode === 'exact-x') {
           const sameSide = cur.x * dragStart.mathX > 0;
-          if (!sameSide || Math.abs(cur.x) < 0.12) {
-            nextA = 3.0;
+          if (!sameSide || Math.abs(cur.x) < 0.08) {
+            nextA = 5.0;
           } else {
             nextA = dragStart.u0AtGrab / cur.x;
           }
@@ -475,39 +611,41 @@ export function createModel({ stageEl, controlsEl, toast }) {
           const sign = dragStart.mathX >= 0 ? -1 : 1;
           nextA = dragStart.param * Math.pow(2, sign * dxUnits * 0.28);
         }
-        state.param = Math.max(0.25, Math.min(3.0, Math.round(nextA * 50) / 50));
+        state.param = Math.max(0.15, Math.min(5.0, Math.round(nextA * 50) / 50));
         syncSlidersLite();
       }
     } else {
-      // Combined mode: drag moves p (horizontal) and d (vertical)!
-      state.combD = Math.max(-6, Math.min(6, Math.round((dragStart.combD + dyUnits) * 20) / 20));
-      state.combP = Math.max(-6, Math.min(6, Math.round((dragStart.combP - dxUnits * state.combB) * 20) / 20));
+      state.combD = Math.round((dragStart.combD + dyUnits) * 20) / 20;
+      state.combP = Math.round((dragStart.combP - dxUnits * state.combB) * 20) / 20;
       syncSlidersLite();
     }
   });
 
   const endDrag = () => {
     if (!dragging) return;
+    const wasCurve = dragStart?.dragKind === 'curve';
     dragging = false;
+    dragStart = null;
     canvas.style.cursor = 'grab';
-    renderControls();
+    if (wasCurve) renderControls();
   };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
 
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.08 : 0.92;
-    state.zoom = Math.max(0.55, Math.min(2.4, state.zoom * factor));
-    draw();
+    const local = clientToLocalStage(e.clientX, e.clientY);
+    const factor = e.ctrlKey
+      ? Math.exp(-e.deltaY * 0.008)
+      : (e.deltaY < 0 ? 1.1 : 1 / 1.1);
+    zoomAtLocal(local.x, local.y, factor);
   }, { passive: false });
 
   canvas.addEventListener('dblclick', () => {
-    state.zoom = 1.0;
-    draw();
+    resetCameraView();
   });
 
-  function plotCurve(evalFn, color, lineWidth, dashed = false, xMin = -12, xMax = 12, toX, toY) {
+  function plotCurve(evalFn, color, lineWidth, dashed = false, xMin = -12, xMax = 12, yMin = -10, yMax = 10, toX, toY) {
     ctx.save();
     ctx.strokeStyle = color;
     ctx.lineWidth = lineWidth;
@@ -515,15 +653,21 @@ export function createModel({ stageEl, controlsEl, toast }) {
     ctx.lineJoin = 'round';
     if (dashed) ctx.setLineDash([7, 6]);
 
+    const ySpan = Math.max(1e-3, yMax - yMin);
+    const yClipLo = yMin - ySpan * 4;
+    const yClipHi = yMax + ySpan * 4;
+    const jumpLimit = ySpan * 1.8;
+
     ctx.beginPath();
     let started = false;
     let prevY = null;
-    const step = (xMax - xMin) / 480;
-    for (let x = xMin; x <= xMax; x += step) {
+    const samples = 600;
+    const step = (xMax - xMin) / samples;
+    for (let i = 0; i <= samples; i++) {
+      const x = xMin + i * step;
       const y = evalFn(x);
-      // Detect discontinuities / vertical asymptotes cleanly
-      const jump = prevY !== null && Math.abs(y - prevY) > 14;
-      if (Number.isFinite(y) && Math.abs(y) < 35 && !jump) {
+      const jump = prevY !== null && Math.abs(y - prevY) > jumpLimit;
+      if (Number.isFinite(y) && y >= yClipLo && y <= yClipHi && !jump) {
         if (!started) { ctx.moveTo(toX(x), toY(y)); started = true; }
         else ctx.lineTo(toX(x), toY(y));
       } else {
@@ -543,6 +687,7 @@ export function createModel({ stageEl, controlsEl, toast }) {
     ctx.globalAlpha = 0.75;
     as.v.forEach((xv) => {
       const px = toX(xv);
+      if (px < -40 || px > w + 40) return;
       ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
       ctx.fillStyle = color;
       ctx.font = '700 11.5px "Times New Roman", serif';
@@ -550,6 +695,7 @@ export function createModel({ stageEl, controlsEl, toast }) {
     });
     as.h.forEach((yh) => {
       const py = toY(yh);
+      if (py < -40 || py > h + 40) return;
       ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(w, py); ctx.stroke();
       ctx.fillStyle = color;
       ctx.font = '700 11.5px "Times New Roman", serif';
@@ -568,84 +714,149 @@ export function createModel({ stageEl, controlsEl, toast }) {
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, width, height);
 
-    const scale = Math.min(width / 14.5, height / 12.5) * state.zoom;
-    const ox = width * 0.5;
-    const oy = height * 0.55;
-    const toX = (x) => ox + x * scale;
-    const toY = (y) => oy - y * scale;
-    const xRangeMin = -ox / scale - 1;
-    const xRangeMax = (width - ox) / scale + 1;
-    const yRangeMin = -(height - oy) / scale - 1;
-    const yRangeMax = oy / scale + 1;
+    const { scale, cx, cy } = getGraphMetrics();
+    const toX = (x) => cx + (x - state.viewCenterX) * scale;
+    const toY = (y) => cy - (y - state.viewCenterY) * scale;
+    const ox = toX(0);
+    const oy = toY(0);
 
-    // Subtle Grid
+    const xRangeMin = state.viewCenterX - cx / scale;
+    const xRangeMax = state.viewCenterX + (width - cx) / scale;
+    const yRangeMin = state.viewCenterY - (height - cy) / scale;
+    const yRangeMax = state.viewCenterY + cy / scale;
+
+    // Desmos-style auto-adaptive 1-2-5 major & minor grid
+    const { major: majorStep, subDivs } = computeNiceStep(scale);
+    const minorStep = majorStep / subDivs;
+
+    // Minor sub-grid
+    ctx.save();
     ctx.strokeStyle = pal.grid;
     ctx.lineWidth = 1;
-    const gxStart = Math.floor(xRangeMin);
-    const gxEnd = Math.ceil(xRangeMax);
-    const gyStart = Math.floor(yRangeMin);
-    const gyEnd = Math.ceil(yRangeMax);
+    ctx.globalAlpha = 0.5;
+    const mxStart = Math.floor(xRangeMin / minorStep);
+    const mxEnd = Math.ceil(xRangeMax / minorStep);
+    const myStart = Math.floor(yRangeMin / minorStep);
+    const myEnd = Math.ceil(yRangeMax / minorStep);
+    ctx.beginPath();
+    for (let i = mxStart; i <= mxEnd; i++) {
+      if (i % subDivs === 0) continue;
+      const px = toX(i * minorStep);
+      ctx.moveTo(px, 0); ctx.lineTo(px, height);
+    }
+    for (let j = myStart; j <= myEnd; j++) {
+      if (j % subDivs === 0) continue;
+      const py = toY(j * minorStep);
+      ctx.moveTo(0, py); ctx.lineTo(width, py);
+    }
+    ctx.stroke();
 
-    for (let gx = gxStart; gx <= gxEnd; gx++) {
-      ctx.beginPath(); ctx.moveTo(toX(gx), 0); ctx.lineTo(toX(gx), height); ctx.stroke();
+    // Major grid
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 1.15;
+    const gxStart = Math.floor(xRangeMin / majorStep);
+    const gxEnd = Math.ceil(xRangeMax / majorStep);
+    const gyStart = Math.floor(yRangeMin / majorStep);
+    const gyEnd = Math.ceil(yRangeMax / majorStep);
+    ctx.beginPath();
+    for (let i = gxStart; i <= gxEnd; i++) {
+      const px = toX(i * majorStep);
+      ctx.moveTo(px, 0); ctx.lineTo(px, height);
     }
-    for (let gy = gyStart; gy <= gyEnd; gy++) {
-      ctx.beginPath(); ctx.moveTo(0, toY(gy)); ctx.lineTo(width, toY(gy)); ctx.stroke();
+    for (let j = gyStart; j <= gyEnd; j++) {
+      const py = toY(j * majorStep);
+      ctx.moveTo(0, py); ctx.lineTo(width, py);
     }
+    ctx.stroke();
+    ctx.restore();
 
     // Highlight reflection mirror axis in single modes 4 & 5
-    if (state.studioTab === 'single' && state.modeIdx === 4) {
+    if (state.studioTab === 'single' && state.modeIdx === 4 && oy >= -12 && oy <= height + 12) {
       ctx.fillStyle = pal.highlight;
       ctx.fillRect(0, oy - 6, width, 12);
-    } else if (state.studioTab === 'single' && state.modeIdx === 5) {
+    } else if (state.studioTab === 'single' && state.modeIdx === 5 && ox >= -12 && ox <= width + 12) {
       ctx.fillStyle = pal.highlight;
       ctx.fillRect(ox - 6, 0, 12, height);
     }
 
-    // Coordinate Axes
+    // Coordinate Axes (only drawn when visible in infinite window)
     ctx.strokeStyle = pal.axis;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath(); ctx.moveTo(18, oy); ctx.lineTo(width - 18, oy); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(ox, height - 18); ctx.lineTo(ox, 18); ctx.stroke();
-
-    // Axis Arrows
     ctx.fillStyle = pal.axis;
-    ctx.beginPath(); ctx.moveTo(width - 12, oy); ctx.lineTo(width - 22, oy - 5); ctx.lineTo(width - 22, oy + 5); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(ox, 12); ctx.lineTo(ox - 5, 22); ctx.lineTo(ox + 5, 22); ctx.closePath(); ctx.fill();
+    ctx.lineWidth = 1.8;
+    const xAxisVisible = oy >= 2 && oy <= height - 2;
+    const yAxisVisible = ox >= 2 && ox <= width - 2;
 
-    // Ticks & Numbers
-    ctx.fillStyle = pal.muted;
-    ctx.font = '12.5px "Times New Roman", Georgia, serif';
-    ctx.textAlign = 'center';
-    const tickStep = scale < 32 ? 2 : 1;
-    for (let gx = gxStart; gx <= gxEnd; gx++) {
-      if (gx === 0 || gx % tickStep !== 0) continue;
-      const px = toX(gx);
-      if (px < 26 || px > width - 26) continue;
-      ctx.beginPath(); ctx.moveTo(px, oy - 3); ctx.lineTo(px, oy + 3); ctx.stroke();
-      ctx.fillText(String(gx), px, oy + 16);
+    if (xAxisVisible) {
+      ctx.beginPath(); ctx.moveTo(8, oy); ctx.lineTo(width - 14, oy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(width - 8, oy); ctx.lineTo(width - 18, oy - 4.5); ctx.lineTo(width - 18, oy + 4.5); ctx.closePath(); ctx.fill();
     }
-    ctx.textAlign = 'right';
-    for (let gy = gyStart; gy <= gyEnd; gy++) {
-      if (gy === 0 || gy % tickStep !== 0) continue;
-      const py = toY(gy);
-      if (py < 26 || py > height - 26) continue;
-      ctx.beginPath(); ctx.moveTo(ox - 3, py); ctx.lineTo(ox + 3, py); ctx.stroke();
-      ctx.fillText(String(gy), ox - 8, py + 4);
+    if (yAxisVisible) {
+      ctx.beginPath(); ctx.moveTo(ox, height - 8); ctx.lineTo(ox, 14); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ox, 8); ctx.lineTo(ox - 4.5, 18); ctx.lineTo(ox + 4.5, 18); ctx.closePath(); ctx.fill();
     }
 
-    ctx.font = 'italic 16px "Times New Roman", Georgia, serif';
+    // Desmos-style Sticky Adaptive Ticks & Numbers
+    const drawTickLabel = (text, lx, ly, align) => {
+      ctx.save();
+      ctx.font = '12px "Times New Roman", Georgia, serif';
+      ctx.textAlign = align;
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(text).width;
+      const rx = align === 'center' ? lx - tw / 2 - 3 : (align === 'right' ? lx - tw - 3 : lx - 3);
+      ctx.fillStyle = pal.bg;
+      ctx.globalAlpha = 0.82;
+      ctx.fillRect(rx, ly - 7, tw + 6, 14);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = pal.muted;
+      ctx.fillText(text, lx, ly);
+      ctx.restore();
+    };
+
+    const xLabelY = oy < 26 ? 14 : (oy > height - 26 ? height - 12 : oy + 14);
+    for (let i = gxStart; i <= gxEnd; i++) {
+      if (i === 0) continue;
+      const val = i * majorStep;
+      const px = toX(val);
+      if (px < 26 || px > width - 28) continue;
+      if (xAxisVisible) {
+        ctx.strokeStyle = pal.axis;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(px, oy - 3); ctx.lineTo(px, oy + 3); ctx.stroke();
+      }
+      drawTickLabel(formatAxisTick(val, majorStep), px, xLabelY, 'center');
+    }
+
+    const yLabelLeft = ox < 44;
+    const yLabelRight = ox > width - 24;
+    const yLabelX = yLabelLeft ? 10 : (yLabelRight ? width - 10 : ox - 8);
+    const yLabelAlign = yLabelLeft ? 'left' : 'right';
+    for (let j = gyStart; j <= gyEnd; j++) {
+      if (j === 0) continue;
+      const val = j * majorStep;
+      const py = toY(val);
+      if (py < 24 || py > height - 24) continue;
+      if (yAxisVisible) {
+        ctx.strokeStyle = pal.axis;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(ox - 3, py); ctx.lineTo(ox + 3, py); ctx.stroke();
+      }
+      drawTickLabel(formatAxisTick(val, majorStep), yLabelX, py, yLabelAlign);
+    }
+
+    ctx.font = 'italic 15px "Times New Roman", Georgia, serif';
     ctx.fillStyle = pal.text;
     ctx.textAlign = 'left';
-    ctx.fillText('x', width - 22, oy + 19);
-    ctx.fillText('y', ox + 9, 26);
-    ctx.fillText('O', ox - 16, oy + 16);
+    if (xAxisVisible) ctx.fillText('x', width - 20, Math.min(height - 10, oy + 18));
+    if (yAxisVisible) ctx.fillText('y', Math.min(width - 18, ox + 9), 24);
+    if (xAxisVisible && yAxisVisible && ox > 20 && oy < height - 18) {
+      ctx.fillText('O', ox - 16, oy + 16);
+    }
 
     // Original Asymptotes & Curve
     if (f.asymptotes.v.length || f.asymptotes.h.length) {
       drawAsymptotes(f.asymptotes, pal.origCurve, toX, toY, width, height);
     }
-    plotCurve(f.fn, pal.origCurve, 2.3, true, xRangeMin, xRangeMax, toX, toY);
+    plotCurve(f.fn, pal.origCurve, 2.3, true, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
 
     let legendNewText = '';
     let legendMidText = '';
@@ -667,13 +878,21 @@ export function createModel({ stageEl, controlsEl, toast }) {
         ctx.lineWidth = 3.4;
         ctx.lineCap = 'round';
         ctx.beginPath();
+        const ySpan = Math.max(1e-3, yRangeMax - yRangeMin);
+        const yClipLo = yRangeMin - ySpan * 4;
+        const yClipHi = yRangeMax + ySpan * 4;
+        const jumpLimit = ySpan * 1.8;
+        const xSpanHalf = Math.max(Math.abs(xRangeMin), Math.abs(xRangeMax));
+        const samples = 600;
+        const step = (2 * xSpanHalf) / samples;
         let started = false;
         let prevY = null;
-        for (let x = xRangeMin; x <= xRangeMax; x += 0.04) {
+        for (let i = 0; i <= samples; i++) {
+          const x = -xSpanHalf + i * step;
           const y = f.fn(x);
           const nx = m.evalMorphX(x, state.param);
-          const jump = prevY !== null && Math.abs(y - prevY) > 14;
-          if (Number.isFinite(y) && Math.abs(y) < 35 && !jump) {
+          const jump = prevY !== null && Math.abs(y - prevY) > jumpLimit;
+          if (Number.isFinite(y) && y >= yClipLo && y <= yClipHi && !jump) {
             if (!started) { ctx.moveTo(toX(nx), toY(y)); started = true; }
             else ctx.lineTo(toX(nx), toY(y));
           } else { started = false; }
@@ -682,7 +901,7 @@ export function createModel({ stageEl, controlsEl, toast }) {
         ctx.stroke();
         ctx.restore();
       } else {
-        plotCurve((x) => m.evalY(f.fn, x, state.param), pal.danger, 3.4, false, xRangeMin, xRangeMax, toX, toY);
+        plotCurve((x) => m.evalY(f.fn, x, state.param), pal.danger, 3.4, false, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
       }
 
       // Key points + invariant glow + displacement arrow
@@ -754,10 +973,10 @@ export function createModel({ stageEl, controlsEl, toast }) {
       if (state.showIntermediate) {
         if (state.combOrder === 'shift-first') {
           legendMidText = `Step 1: y = f(x ${pSign})`;
-          plotCurve((x) => f.fn(x + p), pal.intermediateCurve, 2.2, true, xRangeMin, xRangeMax, toX, toY);
+          plotCurve((x) => f.fn(x + p), pal.intermediateCurve, 2.2, true, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
         } else {
           legendMidText = `Step 1: y = f(${bStr})`;
-          plotCurve((x) => f.fn(safeB * x), pal.intermediateCurve, 2.2, true, xRangeMin, xRangeMax, toX, toY);
+          plotCurve((x) => f.fn(safeB * x), pal.intermediateCurve, 2.2, true, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
         }
       }
 
@@ -771,7 +990,7 @@ export function createModel({ stageEl, controlsEl, toast }) {
       }
 
       // Final curve
-      plotCurve((x) => a * f.fn(safeB * x + p) + d, pal.danger, 3.4, false, xRangeMin, xRangeMax, toX, toY);
+      plotCurve((x) => a * f.fn(safeB * x + p) + d, pal.danger, 3.4, false, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
 
       // Map keypoints
       f.points.forEach((pt) => {
@@ -844,17 +1063,17 @@ export function createModel({ stageEl, controlsEl, toast }) {
       ctx.fillText(l.label, 52, ly);
     });
 
-    // Subtle top-right interaction hint (compact on narrow/iPad screens so it never touches the y-axis)
+    // Subtle hint tucked cleanly beneath top-left legend (never touches y-axis, zoom pill, or ink dock!)
     ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
     ctx.fillStyle = pal.muted;
-    ctx.textAlign = 'right';
-    const compactHint = width < 920;
-    const hintText = compactHint
-      ? (en ? 'Drag Curve (Shift & Stretch)' : '平移/伸缩可直接拖拽曲线')
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const hintText = width < 720
+      ? (en ? 'Drag curve · Drag bg pan · Pinch zoom' : '拖曲线变换 · 拖空白平移 · 双指/滚轮缩放')
       : (en
-        ? '1–6 Switch · Space Play · R Reset · Scroll Zoom · Drag Curve (Shift & Stretch)'
-        : '1–6 切换 ｜ Space 动画 ｜ R 重置 ｜ 滚轮缩放 ｜ 平移/伸缩可直接拖拽曲线');
-    ctx.fillText(hintText, width - 16, 24);
+        ? 'Drag curve to shift/stretch · Drag blank space to pan · Wheel/Pinch zoom'
+        : '拖曲线平移/伸缩 ｜ 拖空白无限平移 ｜ 滚轮/双指缩放');
+    ctx.fillText(hintText, 16, 14 + boxH + 7);
     ctx.restore();
   }
 
@@ -1166,9 +1385,8 @@ export function createModel({ stageEl, controlsEl, toast }) {
       } else {
         Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
       }
-      state.zoom = 1.0;
+      resetCameraView();
       renderControls();
-      draw();
     });
 
     controlsEl.querySelectorAll('[data-stab]').forEach((btn) => {
@@ -1379,6 +1597,21 @@ export function createModel({ stageEl, controlsEl, toast }) {
       playing = false; targetAnim = null;
       renderControls();
       draw();
+      notifyView();
+    },
+    viewportAdapter: {
+      screenToWorld,
+      worldToScreen,
+      zoomAt: zoomAtLocal,
+      panBy: panByLocal,
+      panZoom: panZoomLocal,
+      resetView: resetCameraView,
+      getZoomPercent: () => Math.round(state.zoom * 100),
+      isTransformed: () => (
+        Math.abs(state.zoom - DEFAULT_STATE.zoom) > 0.015 ||
+        Math.abs(state.viewCenterX - DEFAULT_STATE.viewCenterX) > 0.05 ||
+        Math.abs(state.viewCenterY - DEFAULT_STATE.viewCenterY) > 0.05
+      ),
     },
     onEnvChange: () => {
       renderControls();
@@ -1398,8 +1631,8 @@ export function createModel({ stageEl, controlsEl, toast }) {
         playing = false; targetAnim = null;
         if (state.studioTab === 'single') state.param = SINGLE_MODES[state.modeIdx].init;
         else Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
+        resetCameraView();
         renderControls();
-        draw();
       }
     },
     destroy: () => {
