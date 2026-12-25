@@ -114,6 +114,7 @@ export const UI_STRINGS = {
   paperGrid: { en: 'Grid', bi: '方格' },
   pencilOnly: { en: 'Pencil Only', bi: '仅 Pencil 写' },
   fingerAlso: { en: 'Finger + Pencil', bi: '手指也可写' },
+  resetViewport: { en: '↺ Reset View', bi: '↺ 重置视角' },
   stopRec: { en: 'Stop Recording', bi: '停止录制' },
   toggleInk: { en: '✏️ Ink', bi: '✏️ 笔迹' },
   exitClean: { en: 'Exit Clean Stage (H)', bi: '退出纯净模式 (H)' },

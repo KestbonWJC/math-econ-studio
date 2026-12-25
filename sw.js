@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mathecon-studio-v1';
+const CACHE_NAME = 'mathecon-studio-v2';
 const CORE_ASSETS = [
   './',
   './index.html',

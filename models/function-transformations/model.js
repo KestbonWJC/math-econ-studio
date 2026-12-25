@@ -243,6 +243,52 @@ function fmt(n) {
   return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
 }
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const CUSTOM_PRESETS_KEY = 'mathecon_tf_custom_presets_v1';
+
+function loadCustomPresets() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CUSTOM_PRESETS_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCustomPresets(map) {
+  try {
+    localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function formatAutoPresetLabel(modeIdx, val) {
+  if (modeIdx === 0) {
+    if (Math.abs(val) < 1e-6) return 'a = 0';
+    return val > 0 ? `a = +${fmt(val)} (↑${fmt(val)})` : `a = −${fmt(Math.abs(val))} (↓${fmt(Math.abs(val))})`;
+  }
+  if (modeIdx === 1) {
+    if (Math.abs(val) < 1e-6) return 'a = 0';
+    return val > 0 ? `f(x + ${fmt(val)}) ←${fmt(val)}` : `f(x − ${fmt(Math.abs(val))}) →${fmt(Math.abs(val))}`;
+  }
+  if (modeIdx === 2) {
+    return `${fmt(val)} f(x) ×${fmt(val)}`;
+  }
+  if (modeIdx === 3) {
+    const sf = Math.abs(val) > 1e-6 ? fmt(1 / val) : '∞';
+    return `f(${fmt(val)}x) SF ${sf}`;
+  }
+  return `t = ${fmt(val)}`;
+}
+
 const DEFAULT_STATE = {
   studioTab: 'single', // 'single' | 'combined'
   funcId: 'parabola-asym',
@@ -268,6 +314,9 @@ export function createModel({ stageEl, controlsEl, toast }) {
   let rafId = null;
 
   let customCompiled = compileMathExpr(state.customExpr);
+  let customPresets = loadCustomPresets();
+  // Inline bubble editor state: null | { mode: 'add' | 'edit', id?: string, val: string, label: string }
+  let bubbleEditor = null;
 
   // Canvas setup
   stageEl.innerHTML = `<canvas class="tf-canvas" style="width:100%;height:100%;display:block;cursor:grab;"></canvas>`;
@@ -298,10 +347,11 @@ export function createModel({ stageEl, controlsEl, toast }) {
   }
 
   function resize() {
-    const rect = stageEl.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    width = rect.width;
-    height = rect.height;
+    const w = stageEl.clientWidth;
+    const h = stageEl.clientHeight;
+    if (!w || !h) return;
+    width = w;
+    height = h;
     dpr = Math.min(window.devicePixelRatio || 2, 2.5);
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
@@ -312,44 +362,125 @@ export function createModel({ stageEl, controlsEl, toast }) {
   const ro = new ResizeObserver(resize);
   ro.observe(stageEl);
 
-  // Direct Canvas Interaction: Drag to shift translations + Wheel to zoom + Double-click reset zoom
+  function getGraphMetrics() {
+    const scale = Math.min(width / 14.5, height / 12.5) * state.zoom;
+    return {
+      scale,
+      ox: width * 0.5,
+      oy: height * 0.55,
+    };
+  }
+
+  function clientToMath(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const lx = rect.width ? (clientX - rect.left) * (width / rect.width) : 0;
+    const ly = rect.height ? (clientY - rect.top) * (height / rect.height) : 0;
+    const { scale, ox, oy } = getGraphMetrics();
+    return {
+      x: (lx - ox) / scale,
+      y: (oy - ly) / scale,
+    };
+  }
+
+  // Direct Canvas Interaction: Drag to shift OR stretch curves + Wheel to zoom + Double-click reset zoom
   let dragging = false;
   let dragStart = null;
+  const stageFrameEl = stageEl.closest('.stage-frame');
 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'pen') return; // Handled by InkEngine
+    if (e.isPrimary === false || stageFrameEl?.dataset.pinching === '1') return;
     dragging = true;
     canvas.style.cursor = 'grabbing';
+    const startMath = clientToMath(e.clientX, e.clientY);
+    const f = getActiveFunc();
+
+    // Detect if user grabbed close to the curve for physically exact stretch anchoring
+    let anchorMode = 'relative';
+    let baseYAtGrab = NaN;
+    let u0AtGrab = NaN;
+
+    if (state.studioTab === 'single' && state.modeIdx === 2) {
+      const by = f.fn(startMath.x);
+      if (Number.isFinite(by) && Math.abs(by) >= 0.35 && Math.abs(startMath.y - state.param * by) <= 2.2) {
+        anchorMode = 'exact-y';
+        baseYAtGrab = by;
+      }
+    } else if (state.studioTab === 'single' && state.modeIdx === 3) {
+      const u0 = state.param * startMath.x;
+      const cy = f.fn(u0);
+      if (Math.abs(startMath.x) >= 0.35 && Number.isFinite(cy) && Math.abs(startMath.y - cy) <= 2.2) {
+        anchorMode = 'exact-x';
+        u0AtGrab = u0;
+      }
+    }
+
     dragStart = {
-      x: e.clientX,
-      y: e.clientY,
+      pointerId: e.pointerId,
+      mathX: startMath.x,
+      mathY: startMath.y,
       param: state.param,
       combP: state.combP,
       combD: state.combD,
+      anchorMode,
+      baseYAtGrab,
+      u0AtGrab,
     };
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
   });
 
   canvas.addEventListener('pointermove', (e) => {
-    if (!dragging || !dragStart) return;
-    const scale = Math.min(width / 14.5, height / 12.5) * state.zoom;
-    const dxUnits = (e.clientX - dragStart.x) / scale;
-    const dyUnits = -(e.clientY - dragStart.y) / scale;
+    if (!dragging || !dragStart || e.pointerId !== dragStart.pointerId) return;
+    if (stageFrameEl?.dataset.pinching === '1') {
+      dragging = false;
+      canvas.style.cursor = 'grab';
+      return;
+    }
+    const cur = clientToMath(e.clientX, e.clientY);
+    const dxUnits = cur.x - dragStart.mathX;
+    const dyUnits = cur.y - dragStart.mathY;
 
     if (state.studioTab === 'single') {
       if (state.modeIdx === 0) {
         playing = false; targetAnim = null;
-        state.param = Math.max(-5, Math.min(5, Math.round((dragStart.param + dyUnits) * 20) / 20));
+        state.param = Math.max(-8, Math.min(8, Math.round((dragStart.param + dyUnits) * 20) / 20));
         syncSlidersLite();
       } else if (state.modeIdx === 1) {
         playing = false; targetAnim = null;
         // f(x + a) shifts by -a, so dragging right (+dx) decreases a
-        state.param = Math.max(-5, Math.min(5, Math.round((dragStart.param - dxUnits) * 20) / 20));
+        state.param = Math.max(-8, Math.min(8, Math.round((dragStart.param - dxUnits) * 20) / 20));
+        syncSlidersLite();
+      } else if (state.modeIdx === 2) {
+        playing = false; targetAnim = null;
+        let nextA;
+        if (dragStart.anchorMode === 'exact-y') {
+          nextA = cur.y / dragStart.baseYAtGrab;
+        } else {
+          const dir = dragStart.mathY >= 0 ? 1 : -1;
+          nextA = dragStart.param + dir * dyUnits * 0.4;
+        }
+        state.param = Math.max(0.15, Math.min(4.0, Math.round(nextA * 50) / 50));
+        syncSlidersLite();
+      } else if (state.modeIdx === 3) {
+        playing = false; targetAnim = null;
+        let nextA;
+        if (dragStart.anchorMode === 'exact-x') {
+          const sameSide = cur.x * dragStart.mathX > 0;
+          if (!sameSide || Math.abs(cur.x) < 0.12) {
+            nextA = 3.0;
+          } else {
+            nextA = dragStart.u0AtGrab / cur.x;
+          }
+        } else {
+          const sign = dragStart.mathX >= 0 ? -1 : 1;
+          nextA = dragStart.param * Math.pow(2, sign * dxUnits * 0.28);
+        }
+        state.param = Math.max(0.25, Math.min(3.0, Math.round(nextA * 50) / 50));
         syncSlidersLite();
       }
     } else {
       // Combined mode: drag moves p (horizontal) and d (vertical)!
-      state.combD = Math.max(-5, Math.min(5, Math.round((dragStart.combD + dyUnits) * 20) / 20));
+      state.combD = Math.max(-6, Math.min(6, Math.round((dragStart.combD + dyUnits) * 20) / 20));
       state.combP = Math.max(-6, Math.min(6, Math.round((dragStart.combP - dxUnits * state.combB) * 20) / 20));
       syncSlidersLite();
     }
@@ -713,17 +844,17 @@ export function createModel({ stageEl, controlsEl, toast }) {
       ctx.fillText(l.label, 52, ly);
     });
 
-    // Subtle top-right interaction hint (never collides with bottom-center ink dock!)
+    // Subtle top-right interaction hint (compact on narrow/iPad screens so it never touches the y-axis)
     ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
     ctx.fillStyle = pal.muted;
     ctx.textAlign = 'right';
-    ctx.fillText(
-      en
-        ? '1–6 Switch · Space Play · R Reset · Scroll Zoom · Drag Curve'
-        : '1–6 切换 ｜ Space 动画 ｜ R 重置 ｜ 滚轮缩放 ｜ 拖拽平移',
-      width - 16,
-      24
-    );
+    const compactHint = width < 920;
+    const hintText = compactHint
+      ? (en ? 'Drag Curve (Shift & Stretch)' : '平移/伸缩可直接拖拽曲线')
+      : (en
+        ? '1–6 Switch · Space Play · R Reset · Scroll Zoom · Drag Curve (Shift & Stretch)'
+        : '1–6 切换 ｜ Space 动画 ｜ R 重置 ｜ 滚轮缩放 ｜ 平移/伸缩可直接拖拽曲线');
+    ctx.fillText(hintText, width - 16, 24);
     ctx.restore();
   }
 
@@ -771,7 +902,11 @@ export function createModel({ stageEl, controlsEl, toast }) {
     if (state.studioTab === 'single') {
       const sl = controlsEl.querySelector('#tf-param-range');
       const num = controlsEl.querySelector('#tf-param-num');
-      if (sl) sl.value = String(state.param);
+      if (sl) {
+        if (state.param < parseFloat(sl.min)) sl.min = String(state.param);
+        if (state.param > parseFloat(sl.max)) sl.max = String(state.param);
+        sl.value = String(state.param);
+      }
       if (num) num.value = fmt(state.param);
       updateSingleTableAndMS();
     } else {
@@ -836,14 +971,28 @@ export function createModel({ stageEl, controlsEl, toast }) {
     state.modeIdx = idx;
     playing = false;
     targetAnim = null;
+    bubbleEditor = null;
     state.param = SINGLE_MODES[idx].init;
     renderControls();
     draw();
   }
 
+  function getModeCustomPresets(modeIdx) {
+    const list = customPresets[String(modeIdx)];
+    return Array.isArray(list) ? list : [];
+  }
+
+  function setModeCustomPresets(modeIdx, list) {
+    customPresets[String(modeIdx)] = list;
+    saveCustomPresets(customPresets);
+  }
+
   function renderControls() {
     const en = getLang() === 'en';
     const m = SINGLE_MODES[state.modeIdx];
+    const modeCustoms = getModeCustomPresets(state.modeIdx);
+    const sliderMin = Math.min(m.min, state.param, ...modeCustoms.map((p) => p.val));
+    const sliderMax = Math.max(m.max, state.param, ...modeCustoms.map((p) => p.val));
 
     controlsEl.innerHTML = `
       <!-- Studio Mode & Base Function -->
@@ -898,12 +1047,33 @@ export function createModel({ stageEl, controlsEl, toast }) {
             <span>${en ? m.sliderLabel.en : m.sliderLabel.bi}</span>
           </div>
           <div class="ctrl-slider-line">
-            <input type="range" id="tf-param-range" min="${m.min}" max="${m.max}" step="0.02" value="${state.param}" />
+            <input type="range" id="tf-param-range" min="${sliderMin}" max="${sliderMax}" step="0.02" value="${state.param}" />
             <input type="number" class="ctrl-num-input" id="tf-param-num" step="0.1" value="${fmt(state.param)}" />
           </div>
           <div class="preset-grid">
             ${m.presets.map((p) => `<button class="preset-btn" data-tpreset="${p.val}" type="button">${p.label}</button>`).join('')}
+            ${modeCustoms.map((cp) => `
+              <span class="custom-bubble" data-cpid="${escapeHtml(cp.id)}">
+                <button class="custom-bubble-apply" data-tpreset="${cp.val}" type="button" title="${en ? 'Jump to value' : '点击演示该参数'}">${escapeHtml(cp.label)}</button>
+                <button class="custom-bubble-act edit" data-cpedit="${escapeHtml(cp.id)}" type="button" title="${en ? 'Edit bubble' : '编辑快捷值'}">✎</button>
+                <button class="custom-bubble-act del" data-cpdel="${escapeHtml(cp.id)}" type="button" title="${en ? 'Delete bubble' : '删除快捷值'}">×</button>
+              </span>
+            `).join('')}
+            <button class="preset-btn add-bubble-btn" id="tf-add-bubble" type="button">+ ${en ? 'Add a=?' : '添加 a=？'}</button>
           </div>
+          ${bubbleEditor ? `
+            <div class="bubble-editor" id="tf-bubble-editor">
+              <div class="bubble-editor-row">
+                <label for="tf-be-val">a =</label>
+                <input id="tf-be-val" class="bubble-editor-val" type="number" step="0.1" value="${escapeHtml(bubbleEditor.val)}" />
+                <input id="tf-be-label" class="bubble-editor-label" type="text" value="${escapeHtml(bubbleEditor.label)}" placeholder="${en ? 'Optional label (auto if blank)' : '备注标签（留空自动生成）'}" />
+              </div>
+              <div class="bubble-editor-actions">
+                <button class="preset-btn" id="tf-be-cancel" type="button">${en ? 'Cancel' : '取消'}</button>
+                <button class="preset-btn active" id="tf-be-save" type="button">✓ ${bubbleEditor.mode === 'edit' ? (en ? 'Update' : '更新') : (en ? 'Save Bubble' : '保存快捷值')}</button>
+              </div>
+            </div>
+          ` : ''}
         </div>
 
         <!-- Keypoints Table -->
@@ -1065,6 +1235,85 @@ export function createModel({ stageEl, controlsEl, toast }) {
       controlsEl.querySelectorAll('[data-tpreset]').forEach((btn) => {
         btn.addEventListener('click', () => animateTo(parseFloat(btn.dataset.tpreset)));
       });
+
+      // Custom parameter bubble add / edit / delete
+      const addBubbleBtn = controlsEl.querySelector('#tf-add-bubble');
+      if (addBubbleBtn) {
+        addBubbleBtn.addEventListener('click', () => {
+          bubbleEditor = { mode: 'add', val: fmt(state.param), label: '' };
+          renderControls();
+          const valInput = controlsEl.querySelector('#tf-be-val');
+          if (valInput) { valInput.focus(); valInput.select(); }
+        });
+      }
+
+      controlsEl.querySelectorAll('[data-cpedit]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.cpedit;
+          const item = getModeCustomPresets(state.modeIdx).find((x) => x.id === id);
+          if (!item) return;
+          bubbleEditor = { mode: 'edit', id: item.id, val: fmt(item.val), label: item.label };
+          renderControls();
+          const valInput = controlsEl.querySelector('#tf-be-val');
+          if (valInput) { valInput.focus(); valInput.select(); }
+        });
+      });
+
+      controlsEl.querySelectorAll('[data-cpdel]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.cpdel;
+          const next = getModeCustomPresets(state.modeIdx).filter((x) => x.id !== id);
+          setModeCustomPresets(state.modeIdx, next);
+          if (bubbleEditor?.id === id) bubbleEditor = null;
+          renderControls();
+          toast(en ? 'Preset bubble deleted' : '已删除快捷演示项');
+        });
+      });
+
+      if (bubbleEditor) {
+        const valInput = controlsEl.querySelector('#tf-be-val');
+        const labelInput = controlsEl.querySelector('#tf-be-label');
+        const commitBubble = () => {
+          const rawVal = parseFloat(valInput.value);
+          if (!Number.isFinite(rawVal)) {
+            toast(en ? 'Please enter a valid number for a' : '请输入有效的数字');
+            valInput.focus();
+            return;
+          }
+          if (state.modeIdx === 3 && Math.abs(rawVal) < 0.05) {
+            toast(en ? 'Horizontal stretch factor a cannot be 0' : '水平伸缩系数 a 不能为 0');
+            valInput.focus();
+            return;
+          }
+          const finalLabel = labelInput.value.trim() || formatAutoPresetLabel(state.modeIdx, rawVal);
+          const list = [...getModeCustomPresets(state.modeIdx)];
+          if (bubbleEditor.mode === 'edit' && bubbleEditor.id) {
+            const idx = list.findIndex((x) => x.id === bubbleEditor.id);
+            if (idx >= 0) list[idx] = { ...list[idx], val: rawVal, label: finalLabel };
+          } else {
+            list.push({ id: `cp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, val: rawVal, label: finalLabel });
+          }
+          setModeCustomPresets(state.modeIdx, list);
+          bubbleEditor = null;
+          animateTo(rawVal);
+          toast(en ? `Saved preset: ${finalLabel}` : `已保存快捷演示：${finalLabel}`);
+        };
+
+        controlsEl.querySelector('#tf-be-save').addEventListener('click', commitBubble);
+        controlsEl.querySelector('#tf-be-cancel').addEventListener('click', () => {
+          bubbleEditor = null;
+          renderControls();
+        });
+        [valInput, labelInput].forEach((inp) => {
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commitBubble(); }
+            else if (e.key === 'Escape') { e.preventDefault(); bubbleEditor = null; renderControls(); }
+          });
+        });
+      }
+
       updateSingleTableAndMS();
     } else {
       controlsEl.querySelectorAll('[data-cpreset]').forEach((btn) => {

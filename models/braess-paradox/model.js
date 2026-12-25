@@ -145,10 +145,11 @@ export function createModel({ stageEl, controlsEl, toast }) {
   let bridgeHitBox = null;
 
   function resize() {
-    const rect = stageEl.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    width = rect.width;
-    height = rect.height;
+    const w = stageEl.clientWidth;
+    const h = stageEl.clientHeight;
+    if (!w || !h) return;
+    width = w;
+    height = h;
     dpr = Math.min(window.devicePixelRatio || 2, 2.5);
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
@@ -163,8 +164,9 @@ export function createModel({ stageEl, controlsEl, toast }) {
   canvas.addEventListener('click', (e) => {
     if (!bridgeHitBox) return;
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    if (!rect.width || !rect.height) return;
+    const x = (e.clientX - rect.left) * (width / rect.width);
+    const y = (e.clientY - rect.top) * (height / rect.height);
     if (x >= bridgeHitBox.x && x <= bridgeHitBox.x + bridgeHitBox.w &&
         y >= bridgeHitBox.y && y <= bridgeHitBox.y + bridgeHitBox.h) {
       state.bridgeOpen = !state.bridgeOpen;

@@ -136,23 +136,31 @@
         <!-- Stage + Scratchpad + Ink Overlay Wrapper -->
         <section class="stage-viewport">
           <div id="record-target-stage" class="stage-frame" data-aspect="free">
-            <!-- Active Model Canvas / Interactive Stage -->
-            <div id="model-stage" class="model-stage"></div>
+            <div id="stage-camera" class="stage-camera">
+              <!-- Active Model Canvas / Interactive Stage -->
+              <div id="model-stage" class="model-stage"></div>
 
-            <!-- Optional Right-Side Blank Scratchpad -->
-            <div id="scratchpad-pane" class="scratchpad-pane hidden" data-paper="blank">
-              <div class="scratchpad-header">
-                <span class="scratchpad-title" data-i18n="scratchpadTitle">代数推导 / 手写草稿区</span>
-                <div class="scratchpad-paper-btns">
-                  <button class="mini-pill active" data-paper-style="blank" type="button" data-i18n="paperBlank">纯白</button>
-                  <button class="mini-pill" data-paper-style="dots" type="button" data-i18n="paperDots">点阵</button>
-                  <button class="mini-pill" data-paper-style="grid" type="button" data-i18n="paperGrid">方格</button>
+              <!-- Optional Right-Side Blank Scratchpad -->
+              <div id="scratchpad-pane" class="scratchpad-pane hidden" data-paper="blank">
+                <div class="scratchpad-header">
+                  <span class="scratchpad-title" data-i18n="scratchpadTitle">代数推导 / 手写草稿区</span>
+                  <div class="scratchpad-paper-btns">
+                    <button class="mini-pill active" data-paper-style="blank" type="button" data-i18n="paperBlank">纯白</button>
+                    <button class="mini-pill" data-paper-style="dots" type="button" data-i18n="paperDots">点阵</button>
+                    <button class="mini-pill" data-paper-style="grid" type="button" data-i18n="paperGrid">方格</button>
+                  </div>
                 </div>
               </div>
+
+              <!-- High-DPI Transparent Ink Layer -->
+              <canvas id="ink-canvas" class="ink-canvas"></canvas>
             </div>
 
-            <!-- High-DPI Transparent Ink Layer -->
-            <canvas id="ink-canvas" class="ink-canvas"></canvas>
+            <!-- Floating Viewport Zoom/Pan Reset Badge -->
+            <div id="viewport-zoom-pill" class="viewport-zoom-pill hidden">
+              <span id="viewport-zoom-label">100%</span>
+              <button id="btn-reset-viewport" class="viewport-reset-btn" type="button" data-i18n="resetViewport">↺ 重置视角</button>
+            </div>
 
             <!-- Floating Ink Sub-toolbar (Colors, Width, Undo/Redo, Clear, PNG, Finger Toggle) -->
             <div id="ink-dock" class="ink-dock hidden">

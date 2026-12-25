@@ -25,6 +25,10 @@ class StudioShell {
       headerTitle: document.getElementById('header-model-title'),
       headerBadge: document.getElementById('header-model-badge'),
       stageFrame: document.getElementById('record-target-stage'),
+      stageCamera: document.getElementById('stage-camera'),
+      viewportZoomPill: document.getElementById('viewport-zoom-pill'),
+      viewportZoomLabel: document.getElementById('viewport-zoom-label'),
+      btnResetViewport: document.getElementById('btn-reset-viewport'),
       fullWorkspace: document.getElementById('record-target-full'),
       modelStage: document.getElementById('model-stage'),
       modelControls: document.getElementById('model-controls'),
@@ -46,10 +50,14 @@ class StudioShell {
     initEnv();
     this.ink = new InkEngine({
       stageFrameEl: this.els.stageFrame,
+      cameraEl: this.els.stageCamera,
       modelStageEl: this.els.modelStage,
       scratchpadEl: this.els.scratchpadPane,
       inkCanvasEl: this.els.inkCanvas,
       inkDockEl: this.els.inkDock,
+      zoomPillEl: this.els.viewportZoomPill,
+      zoomLabelEl: this.els.viewportZoomLabel,
+      resetZoomBtnEl: this.els.btnResetViewport,
       onToolChange: (tool) => this.syncToolButtons(tool),
     });
 
@@ -150,8 +158,8 @@ class StudioShell {
     document.getElementById('btn-finger-draw').addEventListener('click', () => {
       const on = this.ink.toggleFingerDraw();
       this.showToast(on
-        ? (getLang() === 'en' ? 'Finger + Apple Pencil drawing enabled' : '已开启：手指与 Apple Pencil 均可书写')
-        : (getLang() === 'en' ? 'Apple Pencil writes, Finger manipulates model' : '已切换：Apple Pencil 直写，手指操控模型'));
+        ? (getLang() === 'en' ? 'Finger + Apple Pencil drawing enabled (2-finger zoom/pan still works)' : '已开启：手指与 Apple Pencil 均可书写（双指仍可缩放/平移视角）')
+        : (getLang() === 'en' ? 'Pencil Only: Apple Pencil draws, 2 fingers zoom & pan stage' : '仅 Pencil 模式：Apple Pencil 书写，双指自由缩放/拖动观察窗口'));
     });
 
     // Scratchpad
@@ -400,6 +408,7 @@ class StudioShell {
     this.els.modelStage.innerHTML = '';
     this.els.modelControls.innerHTML = '';
     this.ink.setStrokes([]);
+    this.ink.resetViewport();
 
     this.activeModelMeta = meta;
     this.updateHeaderMeta();
