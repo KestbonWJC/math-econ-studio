@@ -139,7 +139,9 @@ function escapeHtml(str) {
 }
 
 function colVecHtml(dxText, dyText) {
-  return `<span class="col-vec" aria-label="vector (${dxText}, ${dyText})"><span class="cv-paren">(</span><span class="cv-stack"><span>${dxText}</span><span>${dyText}</span></span><span class="cv-paren">)</span></span>`;
+  const cleanDx = String(dxText).replace(/<[^>]+>/g, '');
+  const cleanDy = String(dyText).replace(/<[^>]+>/g, '');
+  return `<span class="col-vec" aria-label="vector (${cleanDx}, ${cleanDy})"><span class="cv-paren">(</span><span class="cv-stack"><span>${dxText}</span><span>${dyText}</span></span><span class="cv-paren">)</span></span>`;
 }
 
 function fracHtml(val) {
@@ -1402,18 +1404,15 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange, setZ
       : '600 12px "Times New Roman", Georgia, serif';
     const tagFont = '700 10px -apple-system, "PingFang SC", sans-serif';
 
-    // ----- 1. Original Function Card (y = f(x) = ...) -----
+    // ----- 1. Original Function Card (y = f(x) = ... — keep exact original form, never expand!) -----
     const origHeader = en ? 'Original f(x)' : '原函数 f(x)';
     const origLine1 = `y = f(x) = ${deriv.origFormula || f.name}`;
-    const origLine2 = deriv.origExpanded ? `= ${deriv.origExpanded}` : null;
 
     ctx.save();
     ctx.font = eqFont;
     const origW1 = ctx.measureText(origLine1).width;
-    ctx.font = subFont;
-    const origW2 = origLine2 ? ctx.measureText(origLine2).width : 0;
-    const origCardW = Math.min(width * 0.44, Math.max(150, Math.max(origW1, origW2) + 28));
-    const origCardH = origLine2 ? 64 : 46;
+    const origCardW = Math.min(width * 0.44, Math.max(150, origW1 + 28));
+    const origCardH = 46;
 
     const defaultOrigX = 14;
     const defaultOrigY = Math.min(height - origCardH - 54, Math.max(legendBottomY + 14, height * 0.62));
@@ -1449,12 +1448,6 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange, setZ
     ctx.fillStyle = pal.text;
     ctx.textBaseline = 'middle';
     ctx.fillText(origLine1, origBox.x + 12, origBox.y + 31);
-
-    if (origLine2) {
-      ctx.font = subFont;
-      ctx.fillStyle = pal.muted;
-      ctx.fillText(origLine2, origBox.x + 28, origBox.y + 50);
-    }
     ctx.restore();
 
     // ----- 2. New Curve Algebraic Derivation Card -----

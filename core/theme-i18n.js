@@ -106,6 +106,7 @@ export const UI_STRINGS = {
   snapshots: { en: 'Snapshots', bi: '快照' },
   recPreview: { en: 'Preview', bi: '预演' },
   recPreviewActive: { en: 'Rec Framing Preview', bi: '录屏预演画幅' },
+  recLiveActive: { en: 'Recording · Outside UI not captured', bi: '正在录制 · 框外调节面板不会被录到' },
   exitPreview: { en: 'Exit', bi: '退出预演' },
   record: { en: 'Record', bi: '录屏' },
   brandSub: { en: 'MATH · ECON · AIGC Interactive Lab', bi: 'MATH · ECON · AIGC 互动教学模型库' },

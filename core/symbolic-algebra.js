@@ -1069,32 +1069,36 @@ export function buildAlgebraicDerivation(baseExpr, transformExpr) {
     });
   }
 
-  // Step 3: Structural Simplification (keeps vertex / rational / trig form crisp)
-  const simpAst = simplifyAst(subbedAst);
-  const simpText = astToText(simpAst);
-  if (simpText !== subbedText && simpText !== notationText) {
-    steps.push({
-      kind: 'simplify',
-      tag: { en: 'Simplify', bi: '化简整理' },
-      prefix: '=',
-      segments: [{ text: simpText, highlight: null }],
-      text: simpText,
-      isFinal: false,
-    });
-  }
+  // If the transformation is literally the untouched identity f(x), do NOT rewrite or expand f(x)!
+  const isIdentityTransform = notationText.replace(/\s+/g, '') === 'f(x)';
+  if (!isIdentityTransform) {
+    // Step 3: Structural Simplification (keeps vertex / rational / trig form crisp)
+    const simpAst = simplifyAst(subbedAst);
+    const simpText = astToText(simpAst);
+    if (simpText !== subbedText && simpText !== notationText) {
+      steps.push({
+        kind: 'simplify',
+        tag: { en: 'Simplify', bi: '化简整理' },
+        prefix: '=',
+        segments: [{ text: simpText, highlight: null }],
+        text: simpText,
+        isFinal: false,
+      });
+    }
 
-  // Step 4: Expanded Polynomial Form (when expression is a polynomial and expanding changes it)
-  const poly = astToPoly(simpAst);
-  const expandedText = poly ? polyToText(poly) : null;
-  if (expandedText && expandedText !== simpText && expandedText !== subbedText) {
-    steps.push({
-      kind: 'expand',
-      tag: { en: 'Expand', bi: '展开最终式' },
-      prefix: '=',
-      segments: [{ text: expandedText, highlight: null }],
-      text: expandedText,
-      isFinal: false,
-    });
+    // Step 4: Expanded Polynomial Form (when expression is a polynomial and expanding changes it)
+    const poly = astToPoly(simpAst);
+    const expandedText = poly ? polyToText(poly) : null;
+    if (expandedText && expandedText !== simpText && expandedText !== subbedText) {
+      steps.push({
+        kind: 'expand',
+        tag: { en: 'Expand', bi: '展开最终式' },
+        prefix: '=',
+        segments: [{ text: expandedText, highlight: null }],
+        text: expandedText,
+        isFinal: false,
+      });
+    }
   }
 
   // Mark last step as final result

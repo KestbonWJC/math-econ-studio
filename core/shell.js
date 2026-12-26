@@ -24,6 +24,8 @@ class StudioShell {
     this.pendingRecording = null;
     this.recPreviewMode = false;
     this.recPreviewAspect = '16:9';
+    this.isRecordingOrPreparing = false;
+    this.recordingAspect = '16:9';
     this.actionHistory = [];
     this.actionRedo = [];
 
@@ -37,10 +39,14 @@ class StudioShell {
       headerSubjectBadge: document.getElementById('header-subject-badge'),
       headerBadge: document.getElementById('header-model-badge'),
       stageViewport: document.getElementById('stage-viewport'),
+      stageFramingBody: document.getElementById('stage-framing-body'),
+      stageFrameSlot: document.getElementById('stage-frame-slot'),
       stageFrame: document.getElementById('record-target-stage'),
       stageCamera: document.getElementById('stage-camera'),
       recPreviewBtn: document.getElementById('btn-rec-preview'),
       recPreviewBar: document.getElementById('rec-preview-bar'),
+      recLiveBar: document.getElementById('rec-live-bar'),
+      recLiveAspectTag: document.getElementById('rec-live-aspect-tag'),
       viewportZoomPill: document.getElementById('viewport-zoom-pill'),
       viewportZoomLabel: document.getElementById('viewport-zoom-label'),
       btnResetViewport: document.getElementById('btn-reset-viewport'),
@@ -73,7 +79,12 @@ class StudioShell {
       zoomPillEl: this.els.viewportZoomPill,
       zoomLabelEl: this.els.viewportZoomLabel,
       resetZoomBtnEl: this.els.btnResetViewport,
-      onToolChange: (tool) => this.syncToolButtons(tool),
+      onToolChange: (tool) => {
+        this.syncToolButtons(tool);
+        if (this.recPreviewMode || this.isRecordingOrPreparing) {
+          requestAnimationFrame(() => this.fitStageFrameToSlot());
+        }
+      },
       onHistoryCommit: () => {
         this.actionHistory.push({ kind: 'ink' });
         if (this.actionHistory.length > 120) this.actionHistory.shift();
@@ -94,6 +105,11 @@ class StudioShell {
     this.bindUI();
     this.renderCatalog();
     this.registerServiceWorker();
+
+    if (this.els.stageFrameSlot && typeof ResizeObserver !== 'undefined') {
+      this.slotResizeObserver = new ResizeObserver(() => this.fitStageFrameToSlot());
+      this.slotResizeObserver.observe(this.els.stageFrameSlot);
+    }
 
     onEnvChange(() => {
       this.renderCatalog();
@@ -272,9 +288,8 @@ class StudioShell {
         this.recPreviewAspect = aspect;
         this.syncPreviewAspectChips();
       }
-      if (this.recPreviewMode || aspect !== 'free') {
-        this.els.stageFrame.dataset.aspect = aspect;
-        setTimeout(() => this.triggerResize(), 50);
+      if (this.recPreviewMode) {
+        this.syncFramingLayout();
       }
     });
     document.getElementById('rec-scope').addEventListener('change', (e) => {
@@ -317,12 +332,17 @@ class StudioShell {
         includeMic: document.getElementById('rec-mic').checked,
         modelSlug: this.activeModelMeta?.id || 'model',
       };
-      this.els.stageFrame.dataset.aspect = opts.aspect;
       this.closeRecordModal();
+      this.isRecordingOrPreparing = true;
+      this.recordingAspect = opts.aspect;
+      this.syncFramingLayout();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       try {
         await this.recorder.start(opts);
       } catch (err) {
         console.error(err);
+        this.isRecordingOrPreparing = false;
+        this.syncFramingLayout();
         this.showToast(err.message || 'Recording failed');
       }
     });
@@ -482,9 +502,83 @@ class StudioShell {
     this.recPreviewAspect = aspect;
     this.syncPreviewAspectChips();
     if (this.recPreviewMode) {
-      this.els.stageFrame.dataset.aspect = aspect;
-      setTimeout(() => this.triggerResize(), 50);
+      this.syncFramingLayout();
     }
+  }
+
+  fitStageFrameToSlot() {
+    const slot = this.els.stageFrameSlot;
+    const frame = this.els.stageFrame;
+    if (!slot || !frame) return;
+
+    const isFramed = this.recPreviewMode || this.isRecordingOrPreparing;
+    const aspect = frame.dataset.aspect || 'free';
+
+    if (!isFramed || aspect === 'free') {
+      if (frame.style.width || frame.style.height) {
+        frame.style.width = '';
+        frame.style.height = '';
+        this.triggerResize();
+      }
+      return;
+    }
+
+    const slotW = slot.clientWidth;
+    const slotH = slot.clientHeight;
+    if (!slotW || !slotH) return;
+
+    const ratio = aspect === '9:16' ? (9 / 16) : (16 / 9);
+    let targetW;
+    let targetH;
+    if (slotW / slotH > ratio) {
+      targetH = Math.floor(slotH);
+      targetW = Math.floor(targetH * ratio);
+    } else {
+      targetW = Math.floor(slotW);
+      targetH = Math.floor(targetW / ratio);
+    }
+
+    const nextW = `${Math.max(120, targetW)}px`;
+    const nextH = `${Math.max(120, targetH)}px`;
+    if (frame.style.width !== nextW || frame.style.height !== nextH) {
+      frame.style.width = nextW;
+      frame.style.height = nextH;
+      this.triggerResize();
+    }
+  }
+
+  syncFramingLayout() {
+    const isRec = this.isRecordingOrPreparing || this.recorder.isRecording;
+    const isPreview = this.recPreviewMode;
+    const isFramed = isPreview || isRec;
+    const activeAspect = isRec ? this.recordingAspect : (isPreview ? this.recPreviewAspect : 'free');
+
+    this.els.stageViewport?.classList.toggle('rec-framed-mode', isFramed);
+    this.els.stageViewport?.classList.toggle('rec-preview-active', isPreview && !isRec);
+    this.els.stageViewport?.classList.toggle('rec-recording-active', isRec);
+    if (this.els.stageViewport) {
+      this.els.stageViewport.dataset.framingAspect = activeAspect;
+    }
+
+    this.els.stageFrame.dataset.aspect = activeAspect;
+    this.els.stageFrame.classList.toggle('rec-preview-active', isPreview && !isRec);
+    this.els.stageFrame.classList.toggle('rec-recording-active', isRec);
+
+    this.els.recPreviewBtn?.classList.toggle('active', isPreview);
+    this.els.recPreviewBar?.classList.toggle('hidden', !isPreview || isRec);
+    this.els.recLiveBar?.classList.toggle('hidden', !isRec);
+    if (this.els.recLiveAspectTag) {
+      this.els.recLiveAspectTag.textContent = activeAspect === 'free' ? 'FREE' : activeAspect;
+    }
+    document.body.classList.toggle('is-recording', isRec);
+
+    requestAnimationFrame(() => {
+      this.fitStageFrameToSlot();
+      setTimeout(() => {
+        this.fitStageFrameToSlot();
+        this.triggerResize();
+      }, 50);
+    });
   }
 
   toggleRecPreview(force) {
@@ -498,21 +592,13 @@ class StudioShell {
         this.recPreviewAspect = selVal;
       }
       this.syncPreviewAspectChips();
-      this.els.stageFrame.dataset.aspect = this.recPreviewAspect;
-    } else {
-      this.els.stageFrame.dataset.aspect = 'free';
     }
 
-    this.els.recPreviewBtn?.classList.toggle('active', next);
-    this.els.recPreviewBar?.classList.toggle('hidden', !next);
-    this.els.stageViewport?.classList.toggle('rec-preview-active', next);
-    this.els.stageFrame.classList.toggle('rec-preview-active', next);
-
-    setTimeout(() => this.triggerResize(), 50);
+    this.syncFramingLayout();
     if (next) {
       this.showToast(getLang() === 'en'
-        ? `Recording framing preview (${this.recPreviewAspect}) active`
-        : `已进入录屏预演视角（${this.recPreviewAspect} 画幅）`);
+        ? `Recording framing preview (${this.recPreviewAspect}) active — toolbars stay outside frame`
+        : `已进入录屏预演视角（${this.recPreviewAspect} 画幅），调节栏已移至框外`);
     } else {
       this.showToast(getLang() === 'en' ? 'Exited recording preview' : '已退出录屏预演，恢复自由窗口');
     }
@@ -715,6 +801,8 @@ class StudioShell {
       this.els.cleanRecIndicator.classList.remove('hidden');
       this.els.btnCleanStopRec.classList.remove('hidden');
     } else {
+      this.isRecordingOrPreparing = false;
+      this.syncFramingLayout();
       this.els.recordBtnLabel.textContent = t(UI_STRINGS.record);
       this.els.cleanRecIndicator.classList.add('hidden');
       this.els.btnCleanStopRec.classList.add('hidden');

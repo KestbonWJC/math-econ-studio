@@ -145,42 +145,56 @@
       <main id="record-target-full" class="workspace-main">
         <!-- Stage + Scratchpad + Ink Overlay Wrapper -->
         <section id="stage-viewport" class="stage-viewport">
-          <!-- Floating Recording Preview Aspect Bar (shown only in Recording Preview Mode) -->
-          <div id="rec-preview-bar" class="rec-preview-bar hidden">
-            <span class="rec-preview-badge">🎬 <span data-i18n="recPreviewActive">录屏预演画幅</span></span>
-            <button class="rec-aspect-chip active" data-preview-aspect="16:9" type="button">16:9 横屏</button>
-            <button class="rec-aspect-chip" data-preview-aspect="9:16" type="button">9:16 竖屏</button>
-            <button id="btn-exit-rec-preview" class="rec-aspect-chip exit" type="button" data-i18n="exitPreview">退出预演</button>
+          <!-- Outer Top Strip (shown only in Preview / Recording mode, ALWAYS outside recording frame) -->
+          <div id="rec-top-row" class="rec-top-row">
+            <div id="rec-preview-bar" class="rec-preview-bar hidden">
+              <span class="rec-preview-badge">🎬 <span data-i18n="recPreviewActive">录屏预演画幅</span></span>
+              <button class="rec-aspect-chip active" data-preview-aspect="16:9" type="button">16:9 横屏</button>
+              <button class="rec-aspect-chip" data-preview-aspect="9:16" type="button">9:16 竖屏</button>
+              <button id="btn-exit-rec-preview" class="rec-aspect-chip exit" type="button" data-i18n="exitPreview">退出预演</button>
+            </div>
+            <div id="rec-live-bar" class="rec-live-bar hidden">
+              <span class="rec-live-dot"></span>
+              <span id="rec-live-aspect-tag" class="rec-live-aspect-tag">16:9</span>
+              <span data-i18n="recLiveActive">正在录制 · 框外调节面板不会被录到</span>
+            </div>
           </div>
 
-          <div id="record-target-stage" class="stage-frame" data-aspect="free">
-            <div id="stage-camera" class="stage-camera">
-              <!-- Active Model Canvas / Interactive Stage -->
-              <div id="model-stage" class="model-stage"></div>
+          <!-- Framing Body: Stage Frame Slot + External Ink Dock -->
+          <div id="stage-framing-body" class="stage-framing-body">
+            <div id="stage-frame-slot" class="stage-frame-slot">
+              <div id="record-target-stage" class="stage-frame" data-aspect="free">
+                <div id="stage-camera" class="stage-camera">
+                  <!-- Active Model Canvas / Interactive Stage -->
+                  <div id="model-stage" class="model-stage"></div>
 
-              <!-- Optional Right-Side Blank Scratchpad -->
-              <div id="scratchpad-pane" class="scratchpad-pane hidden" data-paper="blank">
-                <div class="scratchpad-header">
-                  <span class="scratchpad-title" data-i18n="scratchpadTitle">代数推导 / 手写草稿区</span>
-                  <div class="scratchpad-paper-btns">
-                    <button class="mini-pill active" data-paper-style="blank" type="button" data-i18n="paperBlank">纯白</button>
-                    <button class="mini-pill" data-paper-style="dots" type="button" data-i18n="paperDots">点阵</button>
-                    <button class="mini-pill" data-paper-style="grid" type="button" data-i18n="paperGrid">方格</button>
+                  <!-- Optional Right-Side Blank Scratchpad -->
+                  <div id="scratchpad-pane" class="scratchpad-pane hidden" data-paper="blank">
+                    <div class="scratchpad-header">
+                      <span class="scratchpad-title" data-i18n="scratchpadTitle">代数推导 / 手写草稿区</span>
+                      <div class="scratchpad-paper-btns">
+                        <button class="mini-pill active" data-paper-style="blank" type="button" data-i18n="paperBlank">纯白</button>
+                        <button class="mini-pill" data-paper-style="dots" type="button" data-i18n="paperDots">点阵</button>
+                        <button class="mini-pill" data-paper-style="grid" type="button" data-i18n="paperGrid">方格</button>
+                      </div>
+                    </div>
                   </div>
+
+                  <!-- High-DPI Transparent Ink Layer -->
+                  <canvas id="ink-canvas" class="ink-canvas"></canvas>
+                </div>
+
+                <!-- Recording Countdown Overlay -->
+                <div id="countdown-overlay" class="countdown-overlay hidden">
+                  <div id="countdown-num" class="countdown-num">3</div>
                 </div>
               </div>
-
-              <!-- High-DPI Transparent Ink Layer -->
-              <canvas id="ink-canvas" class="ink-canvas"></canvas>
             </div>
 
-            <!-- Floating Viewport Zoom/Pan Reset Badge -->
-            <div id="viewport-zoom-pill" class="viewport-zoom-pill hidden">
-              <span id="viewport-zoom-label">100%</span>
-              <button id="btn-reset-viewport" class="viewport-reset-btn" type="button" data-i18n="resetViewport">↺ 重置视角</button>
-            </div>
-
-            <!-- Floating Ink Sub-toolbar (Colors, Width, Undo/Redo, Clear, PNG, Finger Toggle) -->
+            <!-- Ink Sub-toolbar (OUTSIDE #record-target-stage so it is NEVER captured in recording!)
+                 - Free mode: floats at bottom-center
+                 - 16:9 / Free recording or preview: docked BELOW recording frame
+                 - 9:16 vertical recording or preview: docked as a VERTICAL STRIP on the RIGHT -->
             <div id="ink-dock" class="ink-dock hidden">
               <div class="ink-colors" id="ink-colors"></div>
               <div class="dock-sep"></div>
@@ -199,11 +213,12 @@
                 <span data-i18n="pencilOnly">仅 Pencil 写</span>
               </button>
             </div>
+          </div>
 
-            <!-- Recording Countdown Overlay -->
-            <div id="countdown-overlay" class="countdown-overlay hidden">
-              <div id="countdown-num" class="countdown-num">3</div>
-            </div>
+          <!-- Floating Viewport Zoom/Pan Reset Badge (OUTSIDE #record-target-stage!) -->
+          <div id="viewport-zoom-pill" class="viewport-zoom-pill hidden">
+            <span id="viewport-zoom-label">100%</span>
+            <button id="btn-reset-viewport" class="viewport-reset-btn" type="button" data-i18n="resetViewport">↺ 重置视角</button>
           </div>
 
           <!-- Subtle Floating Pill in Clean Stage Mode -->
