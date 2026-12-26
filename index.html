@@ -78,6 +78,10 @@
           <span>🔖</span><span class="btn-label" data-i18n="snapshots">快照</span>
         </button>
 
+        <button id="btn-rec-preview" class="action-btn preview-btn" type="button" title="切换到录屏画幅预演模式 / Recording Frame Preview (P)">
+          <span>🎬</span><span class="btn-label" data-i18n="recPreview">预演</span>
+        </button>
+
         <button id="btn-record-open" class="record-btn" type="button" title="录屏设置与开始 / Screen Recording Studio">
           <span class="rec-dot"></span>
           <span id="record-btn-label" data-i18n="record">录屏</span>
@@ -140,7 +144,15 @@
       <!-- Workspace (Full Record Target) -->
       <main id="record-target-full" class="workspace-main">
         <!-- Stage + Scratchpad + Ink Overlay Wrapper -->
-        <section class="stage-viewport">
+        <section id="stage-viewport" class="stage-viewport">
+          <!-- Floating Recording Preview Aspect Bar (shown only in Recording Preview Mode) -->
+          <div id="rec-preview-bar" class="rec-preview-bar hidden">
+            <span class="rec-preview-badge">🎬 <span data-i18n="recPreviewActive">录屏预演画幅</span></span>
+            <button class="rec-aspect-chip active" data-preview-aspect="16:9" type="button">16:9 横屏</button>
+            <button class="rec-aspect-chip" data-preview-aspect="9:16" type="button">9:16 竖屏</button>
+            <button id="btn-exit-rec-preview" class="rec-aspect-chip exit" type="button" data-i18n="exitPreview">退出预演</button>
+          </div>
+
           <div id="record-target-stage" class="stage-frame" data-aspect="free">
             <div id="stage-camera" class="stage-camera">
               <!-- Active Model Canvas / Interactive Stage -->

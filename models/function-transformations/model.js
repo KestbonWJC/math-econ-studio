@@ -102,6 +102,18 @@ const BASE_FUNCTIONS = [
     ],
     asymptotes: { v: [], h: [] },
   },
+  {
+    id: 'exponential',
+    name: '2ˣ (Exponential)',
+    expr: '2^x',
+    fn: (x) => Math.pow(2, x),
+    points: [
+      { label: { en: 'y-int (0,1)', bi: 'y 截距 (0,1)' }, x: 0, y: 1, isVertex: true },
+      { label: { en: 'Point (1,2)', bi: '参考点 (1,2)' }, x: 1, y: 2 },
+      { label: { en: 'Point (2,4)', bi: '参考点 (2,4)' }, x: 2, y: 4 },
+    ],
+    asymptotes: { v: [], h: [0] },
+  },
 ];
 
 // ---------- Formatting & Authentic Edexcel A-Level Textbook Terminology ----------
@@ -563,33 +575,83 @@ const SINGLE_MODES = [
   },
 ];
 
-const ALGEBRA_QUICK_FORMS = [
-  { label: 'f(x + 2)', expr: 'f(x + 2)', params: { a: 1, b: 1, p: 2, d: 0 } },
-  { label: 'f(x) + 3', expr: 'f(x) + 3', params: { a: 1, b: 1, p: 0, d: 3 } },
-  { label: '2f(x)', expr: '2*f(x)', params: { a: 2, b: 1, p: 0, d: 0 } },
-  { label: 'f(2x)', expr: 'f(2*x)', params: { a: 1, b: 2, p: 0, d: 0 } },
-  { label: 'f(½x)', expr: 'f(0.5*x)', params: { a: 1, b: 0.5, p: 0, d: 0 } },
-  { label: '−f(x)', expr: '-f(x)', params: { a: -1, b: 1, p: 0, d: 0 } },
-  { label: 'f(−x)', expr: 'f(-x)', params: { a: 1, b: -1, p: 0, d: 0 } },
-  { label: '2f(x+1)+3', expr: '2*f(x + 1) + 3', params: { a: 2, b: 1, p: 1, d: 3 } },
-  { label: 'f(2x+1)−2', expr: 'f(2*x + 1) - 2', params: { a: 1, b: 2, p: 1, d: -2 } },
-  { label: 'f(x²)', expr: 'f(x^2)', params: null },
+const DEFAULT_COMBINED_PRESETS = [
+  { id: 'comb_trap', label: 'f(2x + 3) Trap', a: 1, b: 2, p: 3, d: 0 },
+  { id: 'comb_combo', label: '2f(x − 1) + 2', a: 2, b: 1, p: -1, d: 2 },
+  { id: 'comb_reflect', label: '−f(0.5x) + 1', a: -1, b: 0.5, p: 0, d: 1 },
+  { id: 'comb_id', label: 'Identity (1,1,0,0)', a: 1, b: 1, p: 0, d: 0 },
 ];
 
-const CUSTOM_PRESETS_KEY = 'mathecon_tf_custom_presets_v1';
+const DEFAULT_ALGEBRA_PRESETS = [
+  { id: 'alg_0', label: 'f(x + 2)', expr: 'f(x + 2)', params: { a: 1, b: 1, p: 2, d: 0 } },
+  { id: 'alg_1', label: 'f(x) + 3', expr: 'f(x) + 3', params: { a: 1, b: 1, p: 0, d: 3 } },
+  { id: 'alg_2', label: '2f(x)', expr: '2*f(x)', params: { a: 2, b: 1, p: 0, d: 0 } },
+  { id: 'alg_3', label: 'f(2x)', expr: 'f(2*x)', params: { a: 1, b: 2, p: 0, d: 0 } },
+  { id: 'alg_4', label: 'f(½x)', expr: 'f(0.5*x)', params: { a: 1, b: 0.5, p: 0, d: 0 } },
+  { id: 'alg_5', label: '−f(x)', expr: '-f(x)', params: { a: -1, b: 1, p: 0, d: 0 } },
+  { id: 'alg_6', label: 'f(−x)', expr: 'f(-x)', params: { a: 1, b: -1, p: 0, d: 0 } },
+  { id: 'alg_7', label: '2f(x+1)+3', expr: '2*f(x + 1) + 3', params: { a: 2, b: 1, p: 1, d: 3 } },
+  { id: 'alg_8', label: 'f(2x+1)−2', expr: 'f(2*x + 1) - 2', params: { a: 1, b: 2, p: 1, d: -2 } },
+  { id: 'alg_9', label: 'f(x²)', expr: 'f(x^2)', params: null },
+];
 
-function loadCustomPresets() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(CUSTOM_PRESETS_KEY) || '{}');
-    return raw && typeof raw === 'object' ? raw : {};
-  } catch {
-    return {};
-  }
+const EDITABLE_PRESETS_KEY = 'mathecon_tf_editable_presets_v2';
+const LEGACY_CUSTOM_PRESETS_KEY = 'mathecon_tf_custom_presets_v1';
+
+function buildDefaultSinglePresets(modeIdx) {
+  const m = SINGLE_MODES[modeIdx];
+  return (m?.presets || []).map((p, i) => ({
+    id: `def_${modeIdx}_${i}`,
+    label: p.label,
+    val: p.val,
+  }));
 }
 
-function saveCustomPresets(map) {
+function loadEditablePresets() {
+  const defaults = {
+    single: {},
+    combined: DEFAULT_COMBINED_PRESETS.map((p) => ({ ...p })),
+    algebra: DEFAULT_ALGEBRA_PRESETS.map((p) => ({ ...p, params: p.params ? { ...p.params } : null })),
+  };
+  for (let i = 0; i < SINGLE_MODES.length; i++) {
+    defaults.single[String(i)] = buildDefaultSinglePresets(i);
+  }
+
   try {
-    localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(map));
+    const saved = JSON.parse(localStorage.getItem(EDITABLE_PRESETS_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      const merged = {
+        single: { ...defaults.single },
+        combined: Array.isArray(saved.combined) ? saved.combined : defaults.combined,
+        algebra: Array.isArray(saved.algebra) ? saved.algebra : defaults.algebra,
+      };
+      if (saved.single && typeof saved.single === 'object') {
+        for (let i = 0; i < SINGLE_MODES.length; i++) {
+          if (Array.isArray(saved.single[String(i)])) {
+            merged.single[String(i)] = saved.single[String(i)];
+          }
+        }
+      }
+      return merged;
+    }
+    // Migrate legacy custom bubbles into editable store if present
+    const legacy = JSON.parse(localStorage.getItem(LEGACY_CUSTOM_PRESETS_KEY) || 'null');
+    if (legacy && typeof legacy === 'object') {
+      for (let i = 0; i < SINGLE_MODES.length; i++) {
+        if (Array.isArray(legacy[String(i)]) && legacy[String(i)].length) {
+          defaults.single[String(i)] = [...defaults.single[String(i)], ...legacy[String(i)]];
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return defaults;
+}
+
+function saveEditablePresets(store) {
+  try {
+    localStorage.setItem(EDITABLE_PRESETS_KEY, JSON.stringify(store));
   } catch {
     // ignore quota errors
   }
@@ -614,6 +676,15 @@ function formatAutoPresetLabel(modeIdx, val) {
   return `t = ${fmt(val)}`;
 }
 
+function formatAutoCombinedLabel(a, b, p, d) {
+  const safeB = Math.abs(b) < 0.05 ? (b >= 0 ? 0.05 : -0.05) : b;
+  const aPref = Math.abs(a - 1) < 1e-6 ? '' : (Math.abs(a + 1) < 1e-6 ? '−' : `${fmt(a)}`);
+  const bStr = Math.abs(safeB - 1) < 1e-6 ? 'x' : (Math.abs(safeB + 1) < 1e-6 ? '−x' : `${fmt(safeB)}x`);
+  const pPart = Math.abs(p) < 1e-6 ? '' : (p > 0 ? ` + ${fmt(p)}` : ` − ${fmt(Math.abs(p))}`);
+  const dPart = Math.abs(d) < 1e-6 ? '' : (d > 0 ? ` + ${fmt(d)}` : ` − ${fmt(Math.abs(d))}`);
+  return `${aPref}f(${bStr}${pPart})${dPart}`;
+}
+
 const DEFAULT_STATE = {
   studioTab: 'single', // 'single' | 'combined' | 'algebra'
   funcId: 'parabola-asym',
@@ -634,9 +705,14 @@ const DEFAULT_STATE = {
   algP: 1,
   algD: 3,
   algSymbolicExpr: '2*f(x + 1) + 3',
-  // On-canvas pedagogical overlays
+  // Independent on-canvas display & coordinate toggles
   showTextbookOnGraph: true,
-  showAlgebraOnGraph: false, // automatically treated as ON in 'algebra' tab
+  showAlgebraOnGraph: false,
+  showLegendOnGraph: true,
+  showUsageHintOnGraph: true,
+  showZoomPill: true,
+  showAxisTicks: true,
+  showKeyFeatures: true,
   zoom: 1.0,
   viewCenterX: 0,
   viewCenterY: 0.6,
@@ -667,8 +743,10 @@ function formatAxisTick(val, majorStep) {
   return fixed.includes('.') ? fixed.replace(/0+$/, '').replace(/\.$/, '') : fixed;
 }
 
-export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
+export function createModel({ stageEl, controlsEl, toast, onViewportChange, setZoomPillVisible, pushModelUndo }) {
   const notifyView = onViewportChange || (() => {});
+  const syncZoomPillVis = setZoomPillVisible || (() => {});
+  const recordUndo = pushModelUndo || (() => {});
   const state = { ...DEFAULT_STATE };
   let playing = false;
   let animClock = 0;
@@ -677,12 +755,23 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
   let rafId = null;
 
   let customCompiled = compileMathExpr(state.customExpr);
-  let customPresets = loadCustomPresets();
-  let bubbleEditor = null;
+  let editablePresets = loadEditablePresets();
+  let presetEditor = null; // { scope: 'single'|'combined'|'algebra', mode: 'add'|'edit', id?, ...fields }
 
-  // Draggable on-canvas callout card positions & hitboxes
-  const cardBounds = { orig: null, newCard: null };
-  const cardPos = { orig: null, newCard: null }; // null = smart auto-place; { x, y } = user-dragged
+  // 3 COMPLETELY INDEPENDENT draggable on-canvas callout card slots!
+  const cardBounds = { orig: null, algCard: null, tbCard: null };
+  const cardPos = { orig: null, algCard: null, tbCard: null }; // null = smart auto-place
+
+  function snapState() {
+    return { ...state };
+  }
+
+  function applyWithUndo(mutator) {
+    const before = snapState();
+    mutator();
+    const after = snapState();
+    recordUndo(before, after);
+  }
 
   // Cached symbolic derivation so draw() stays 60fps fast
   let cachedDerivKey = '';
@@ -832,7 +921,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
   }
 
   function hitTestCard(sx, sy) {
-    for (const key of ['newCard', 'orig']) {
+    for (const key of ['tbCard', 'algCard', 'orig']) {
       const b = cardBounds[key];
       if (b && sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h) {
         return key;
@@ -874,7 +963,8 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     state.viewCenterX = DEFAULT_STATE.viewCenterX;
     state.viewCenterY = DEFAULT_STATE.viewCenterY;
     cardPos.orig = null;
-    cardPos.newCard = null;
+    cardPos.algCard = null;
+    cardPos.tbCard = null;
     draw();
     notifyView();
   }
@@ -947,6 +1037,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     dragStart = {
       pointerId: e.pointerId,
       dragKind,
+      beforeState: dragKind === 'curve' ? snapState() : null,
       localX: local.x,
       localY: local.y,
       mathX: startMath.x,
@@ -1051,10 +1142,14 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
   const endDrag = () => {
     if (!dragging) return;
     const wasCurve = dragStart?.dragKind === 'curve';
+    const beforeSt = dragStart?.beforeState;
     dragging = false;
     dragStart = null;
     canvas.style.cursor = 'grab';
-    if (wasCurve) renderControls();
+    if (wasCurve) {
+      if (beforeSt) recordUndo(beforeSt, snapState());
+      renderControls();
+    }
   };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
@@ -1295,9 +1390,9 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
 
   /**
    * Draws the Original Curve Equation Card + Transformed Curve Algebraic Derivation Card
-   * right on the graph with crisp leader lines (and drag support)!
+   * right on the graph with crisp leader lines (independent of Textbook Card!).
    */
-  function drawAlgebraicCalloutCards(f, deriv, evalNewFn, pal, en, xMin, xMax, yMin, yMax, toX, toY, legendBottomY) {
+  function drawAlgebraicCalloutCards(f, deriv, evalNewFn, pal, en, xMin, xMax, yMin, yMax, toX, toY, legendBottomY, defaultTopY = 14) {
     const compact = width < 640;
     const eqFont = compact
       ? '700 12.5px "Times New Roman", Georgia, serif'
@@ -1364,7 +1459,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
 
     // ----- 2. New Curve Algebraic Derivation Card -----
     if (deriv.error || !deriv.steps.length) {
-      cardBounds.newCard = null;
+      cardBounds.algCard = null;
       return;
     }
 
@@ -1372,20 +1467,22 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       ? 'Transformed Curve · Algebraic Derivation'
       : '新函数 · 代数变形过程（可拖动）';
 
-    // Determine optional A-Level footer lines inside card (auto-wrapped so nothing ever clips!)
+    // Only include compact A-Level footer inside Algebraic card if the dedicated Textbook Card is NOT already shown
     let alevelFooterLines = [];
     let alevelFooterRaw = '';
-    if (state.studioTab === 'single') {
-      const tb = buildSingleTextbookSpec(state.modeIdx, state.param, en);
-      alevelFooterRaw = tb.canvasSpec.vec
-        ? `${tb.canvasSpec.line1BeforeVec}(${tb.canvasSpec.vec[0]}, ${tb.canvasSpec.vec[1]}) · ${tb.canvasSpec.line2}`
-        : `${tb.canvasSpec.line1BeforeVec}`;
-    } else if (state.studioTab === 'combined') {
-      const dsc = buildParamAlevelDescription(state.combA, state.combB, state.combP, state.combD, state.combOrder, en);
-      alevelFooterRaw = dsc.plainSteps.join('  →  ');
-    } else if (state.studioTab === 'algebra' && state.algSource === 'params') {
-      const dsc = buildParamAlevelDescription(state.algA, state.algB, state.algP, state.algD, 'shift-first', en);
-      alevelFooterRaw = dsc.plainSteps.join('  →  ');
+    if (!state.showTextbookOnGraph) {
+      if (state.studioTab === 'single') {
+        const tb = buildSingleTextbookSpec(state.modeIdx, state.param, en);
+        alevelFooterRaw = tb.canvasSpec.vec
+          ? `${tb.canvasSpec.line1BeforeVec}(${tb.canvasSpec.vec[0]}, ${tb.canvasSpec.vec[1]}) · ${tb.canvasSpec.line2}`
+          : `${tb.canvasSpec.line1BeforeVec}`;
+      } else if (state.studioTab === 'combined') {
+        const dsc = buildParamAlevelDescription(state.combA, state.combB, state.combP, state.combD, state.combOrder, en);
+        alevelFooterRaw = dsc.plainSteps.join('  →  ');
+      } else if (state.studioTab === 'algebra' && state.algSource === 'params') {
+        const dsc = buildParamAlevelDescription(state.algA, state.algB, state.algP, state.algD, 'shift-first', en);
+        alevelFooterRaw = dsc.plainSteps.join('  →  ');
+      }
     }
 
     const rowHeight = compact ? 23 : 26;
@@ -1414,7 +1511,6 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
 
     const cardW = Math.min(maxCardW, neededW);
 
-    // Wrap footer text cleanly across 1-3 lines within cardW - 24
     if (alevelFooterRaw) {
       ctx.font = footerFont;
       const maxFooterW = cardW - 24;
@@ -1442,11 +1538,11 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     const cardH = 30 + preparedSteps.length * rowHeight + 12 + footerH;
 
     const defaultNewX = Math.max(14, width - cardW - 16);
-    const defaultNewY = 14;
-    const nx = cardPos.newCard ? Math.max(8, Math.min(width - cardW - 8, cardPos.newCard.x)) : defaultNewX;
-    const ny = cardPos.newCard ? Math.max(8, Math.min(height - cardH - 8, cardPos.newCard.y)) : defaultNewY;
+    const defaultNewY = Math.min(Math.max(14, defaultTopY), Math.max(14, height - cardH - 14));
+    const nx = cardPos.algCard ? Math.max(8, Math.min(width - cardW - 8, cardPos.algCard.x)) : defaultNewX;
+    const ny = cardPos.algCard ? Math.max(8, Math.min(height - cardH - 8, cardPos.algCard.y)) : defaultNewY;
     const newBox = { x: nx, y: ny, w: cardW, h: cardH };
-    cardBounds.newCard = newBox;
+    cardBounds.algCard = newBox;
 
     // Leader line straight to transformed curve
     const newAnchor = findCurveAnchorForBox(evalNewFn, newBox, xMin, xMax, yMin, yMax, toX, toY, origAnchor);
@@ -1544,11 +1640,9 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
   }
 
   /**
-   * Draws an authentic Pearson Edexcel textbook callout box (with curved-parenthesis column vector!)
-   * on the top-right when in Single Mode with `showTextbookOnGraph` enabled (and Algebra cards off).
+   * Draws an INDEPENDENT Pearson Edexcel textbook callout box (works in ALL 3 tabs & alongside Algebraic card!).
    */
   function drawTextbookCalloutCard(evalNewFn, pal, en, xMin, xMax, yMin, yMax, toX, toY) {
-    const spec = buildSingleTextbookSpec(state.modeIdx, state.param, en).canvasSpec;
     const compact = width < 640;
     const bodyFont = compact
       ? '600 11.5px "Times New Roman", Georgia, serif'
@@ -1556,68 +1650,127 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     const titleFont = '700 10px -apple-system, "PingFang SC", sans-serif';
 
     ctx.save();
-    ctx.font = bodyFont;
-    const eqW = ctx.measureText(spec.eq + ' ').width;
-    const beforeW = ctx.measureText(spec.line1BeforeVec).width;
-    const vecW = spec.vec ? 34 : 0;
-    const afterW = ctx.measureText(spec.line1AfterVec).width;
-    const line1W = eqW + beforeW + vecW + afterW;
-    const line2W = ctx.measureText(spec.line2).width;
+    if (state.studioTab === 'single') {
+      const spec = buildSingleTextbookSpec(state.modeIdx, state.param, en).canvasSpec;
+      ctx.font = bodyFont;
+      const eqW = ctx.measureText(spec.eq + ' ').width;
+      const beforeW = ctx.measureText(spec.line1BeforeVec).width;
+      const vecW = spec.vec ? 34 : 0;
+      const afterW = ctx.measureText(spec.line1AfterVec).width;
+      const line1W = eqW + beforeW + vecW + afterW;
+      const line2W = ctx.measureText(spec.line2).width;
 
-    const cardW = Math.min(width - 28, Math.max(210, Math.max(line1W, line2W) + 28));
-    const cardH = spec.vec ? 76 : 68;
-    const nx = cardPos.newCard ? Math.max(8, Math.min(width - cardW - 8, cardPos.newCard.x)) : Math.max(14, width - cardW - 16);
-    const ny = cardPos.newCard ? Math.max(8, Math.min(height - cardH - 8, cardPos.newCard.y)) : 14;
+      const cardW = Math.min(width - 28, Math.max(220, Math.max(line1W, line2W) + 28));
+      const cardH = spec.vec ? 76 : 68;
+      const nx = cardPos.tbCard ? Math.max(8, Math.min(width - cardW - 8, cardPos.tbCard.x)) : Math.max(14, width - cardW - 16);
+      const ny = cardPos.tbCard ? Math.max(8, Math.min(height - cardH - 8, cardPos.tbCard.y)) : 14;
+      const box = { x: nx, y: ny, w: cardW, h: cardH };
+      cardBounds.tbCard = box;
+
+      const anchorPt = findCurveAnchorForBox(evalNewFn, box, xMin, xMax, yMin, yMax, toX, toY);
+      drawLeaderLine(box, anchorPt, pal.success, false);
+
+      ctx.beginPath();
+      ctx.roundRect(box.x, box.y, box.w, box.h, 11);
+      ctx.fillStyle = pal.card;
+      ctx.globalAlpha = 0.95;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = pal.success;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.font = titleFont;
+      ctx.fillStyle = pal.success;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(spec.title + (en ? '' : '（可拖动）'), box.x + 12, box.y + 8);
+
+      const l1Y = box.y + (spec.vec ? 36 : 33);
+      let curX = box.x + 12;
+      ctx.font = `700 ${compact ? 11.5 : 13}px "Times New Roman", Georgia, serif`;
+      ctx.fillStyle = pal.danger;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(spec.eq, curX, l1Y);
+      curX += ctx.measureText(spec.eq + ' ').width;
+
+      ctx.font = bodyFont;
+      ctx.fillStyle = pal.text;
+      ctx.fillText(spec.line1BeforeVec, curX, l1Y);
+      curX += ctx.measureText(spec.line1BeforeVec).width;
+
+      if (spec.vec) {
+        curX += drawCanvasColumnVector(curX, l1Y, spec.vec[0], spec.vec[1], pal.primary, compact ? 10.5 : 11.5);
+      }
+      if (spec.line1AfterVec) {
+        ctx.fillStyle = pal.text;
+        ctx.fillText(spec.line1AfterVec, curX + 2, l1Y);
+      }
+
+      ctx.font = bodyFont;
+      ctx.fillStyle = pal.muted;
+      ctx.fillText(spec.line2, box.x + 12, box.y + box.h - 14);
+      ctx.restore();
+      return;
+    }
+
+    // Combined & Algebraic tabs: render A-Level multi-step geometric wording independently!
+    let lines = [];
+    if (state.studioTab === 'combined') {
+      const dsc = buildParamAlevelDescription(state.combA, state.combB, state.combP, state.combD, state.combOrder, en);
+      lines = dsc.plainSteps.map((s, i) => `${i + 1}. ${s}`);
+    } else if (state.algSource === 'params') {
+      const dsc = buildParamAlevelDescription(state.algA, state.algB, state.algP, state.algD, 'shift-first', en);
+      lines = dsc.plainSteps.map((s, i) => `${i + 1}. ${s}`);
+    } else {
+      const deriv = getDerivation();
+      lines = [en
+        ? `Free symbolic form: y = ${deriv.notation || state.algSymbolicExpr}`
+        : `自由符号变换：y = ${deriv.notation || state.algSymbolicExpr}`];
+    }
+
+    ctx.font = bodyFont;
+    let maxLineW = 190;
+    lines.forEach((ln) => { maxLineW = Math.max(maxLineW, ctx.measureText(ln).width); });
+    const cardW = Math.min(width - 28, Math.min(430, maxLineW + 28));
+    const lineH = 19;
+    const cardH = 30 + lines.length * lineH + 8;
+
+    const nx = cardPos.tbCard ? Math.max(8, Math.min(width - cardW - 8, cardPos.tbCard.x)) : Math.max(14, width - cardW - 16);
+    const ny = cardPos.tbCard ? Math.max(8, Math.min(height - cardH - 8, cardPos.tbCard.y)) : 14;
     const box = { x: nx, y: ny, w: cardW, h: cardH };
-    cardBounds.orig = null;
-    cardBounds.newCard = box;
+    cardBounds.tbCard = box;
 
     const anchorPt = findCurveAnchorForBox(evalNewFn, box, xMin, xMax, yMin, yMax, toX, toY);
-    drawLeaderLine(box, anchorPt, pal.danger, false);
+    drawLeaderLine(box, anchorPt, pal.success, false);
 
     ctx.beginPath();
     ctx.roundRect(box.x, box.y, box.w, box.h, 11);
     ctx.fillStyle = pal.card;
-    ctx.globalAlpha = 0.94;
+    ctx.globalAlpha = 0.95;
     ctx.fill();
     ctx.globalAlpha = 1;
-    ctx.strokeStyle = pal.danger;
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = pal.success;
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Header
     ctx.font = titleFont;
-    ctx.fillStyle = pal.danger;
+    ctx.fillStyle = pal.success;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(spec.title, box.x + 12, box.y + 8);
+    ctx.fillText(en ? 'A-Level Textbook Description' : 'A-Level 课本标准描述（可拖动）', box.x + 12, box.y + 8);
 
-    // Line 1 (with optional true column vector!)
-    const l1Y = box.y + (spec.vec ? 36 : 33);
-    let curX = box.x + 12;
-    ctx.font = `700 ${compact ? 11.5 : 13}px "Times New Roman", Georgia, serif`;
-    ctx.fillStyle = pal.danger;
-    ctx.textBaseline = 'middle';
-    ctx.fillText(spec.eq, curX, l1Y);
-    curX += ctx.measureText(spec.eq + ' ').width;
-
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(box.x + 6, box.y + 24, box.w - 12, box.h - 28);
+    ctx.clip();
     ctx.font = bodyFont;
     ctx.fillStyle = pal.text;
-    ctx.fillText(spec.line1BeforeVec, curX, l1Y);
-    curX += ctx.measureText(spec.line1BeforeVec).width;
-
-    if (spec.vec) {
-      curX += drawCanvasColumnVector(curX, l1Y, spec.vec[0], spec.vec[1], pal.primary, compact ? 10.5 : 11.5);
-    }
-    if (spec.line1AfterVec) {
-      ctx.fillStyle = pal.text;
-      ctx.fillText(spec.line1AfterVec, curX + 2, l1Y);
-    }
-
-    // Line 2
-    ctx.font = bodyFont;
-    ctx.fillStyle = pal.muted;
-    ctx.fillText(spec.line2, box.x + 12, box.y + box.h - 14);
+    ctx.textBaseline = 'middle';
+    lines.forEach((ln, i) => {
+      ctx.fillText(ln, box.x + 12, box.y + 34 + i * lineH);
+    });
+    ctx.restore();
     ctx.restore();
   }
 
@@ -1710,52 +1863,54 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       ctx.beginPath(); ctx.moveTo(ox, 8); ctx.lineTo(ox - 4.5, 18); ctx.lineTo(ox + 4.5, 18); ctx.closePath(); ctx.fill();
     }
 
-    // Desmos-style Sticky Adaptive Ticks & Numbers
-    const drawTickLabel = (text, lx, ly, align) => {
-      ctx.save();
-      ctx.font = '12px "Times New Roman", Georgia, serif';
-      ctx.textAlign = align;
-      ctx.textBaseline = 'middle';
-      const tw = ctx.measureText(text).width;
-      const rx = align === 'center' ? lx - tw / 2 - 3 : (align === 'right' ? lx - tw - 3 : lx - 3);
-      ctx.fillStyle = pal.bg;
-      ctx.globalAlpha = 0.82;
-      ctx.fillRect(rx, ly - 7, tw + 6, 14);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = pal.muted;
-      ctx.fillText(text, lx, ly);
-      ctx.restore();
-    };
+    // Desmos-style Sticky Adaptive Ticks & Numbers (controlled by state.showAxisTicks)
+    if (state.showAxisTicks) {
+      const drawTickLabel = (text, lx, ly, align) => {
+        ctx.save();
+        ctx.font = '12px "Times New Roman", Georgia, serif';
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(text).width;
+        const rx = align === 'center' ? lx - tw / 2 - 3 : (align === 'right' ? lx - tw - 3 : lx - 3);
+        ctx.fillStyle = pal.bg;
+        ctx.globalAlpha = 0.82;
+        ctx.fillRect(rx, ly - 7, tw + 6, 14);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = pal.muted;
+        ctx.fillText(text, lx, ly);
+        ctx.restore();
+      };
 
-    const xLabelY = oy < 26 ? 14 : (oy > height - 26 ? height - 12 : oy + 14);
-    for (let i = gxStart; i <= gxEnd; i++) {
-      if (i === 0) continue;
-      const val = i * majorStep;
-      const px = toX(val);
-      if (px < 26 || px > width - 28) continue;
-      if (xAxisVisible) {
-        ctx.strokeStyle = pal.axis;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.moveTo(px, oy - 3); ctx.lineTo(px, oy + 3); ctx.stroke();
+      const xLabelY = oy < 26 ? 14 : (oy > height - 26 ? height - 12 : oy + 14);
+      for (let i = gxStart; i <= gxEnd; i++) {
+        if (i === 0) continue;
+        const val = i * majorStep;
+        const px = toX(val);
+        if (px < 26 || px > width - 28) continue;
+        if (xAxisVisible) {
+          ctx.strokeStyle = pal.axis;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(px, oy - 3); ctx.lineTo(px, oy + 3); ctx.stroke();
+        }
+        drawTickLabel(formatAxisTick(val, majorStep), px, xLabelY, 'center');
       }
-      drawTickLabel(formatAxisTick(val, majorStep), px, xLabelY, 'center');
-    }
 
-    const yLabelLeft = ox < 44;
-    const yLabelRight = ox > width - 24;
-    const yLabelX = yLabelLeft ? 10 : (yLabelRight ? width - 10 : ox - 8);
-    const yLabelAlign = yLabelLeft ? 'left' : 'right';
-    for (let j = gyStart; j <= gyEnd; j++) {
-      if (j === 0) continue;
-      const val = j * majorStep;
-      const py = toY(val);
-      if (py < 24 || py > height - 24) continue;
-      if (yAxisVisible) {
-        ctx.strokeStyle = pal.axis;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.moveTo(ox - 3, py); ctx.lineTo(ox + 3, py); ctx.stroke();
+      const yLabelLeft = ox < 44;
+      const yLabelRight = ox > width - 24;
+      const yLabelX = yLabelLeft ? 10 : (yLabelRight ? width - 10 : ox - 8);
+      const yLabelAlign = yLabelLeft ? 'left' : 'right';
+      for (let j = gyStart; j <= gyEnd; j++) {
+        if (j === 0) continue;
+        const val = j * majorStep;
+        const py = toY(val);
+        if (py < 24 || py > height - 24) continue;
+        if (yAxisVisible) {
+          ctx.strokeStyle = pal.axis;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(ox - 3, py); ctx.lineTo(ox + 3, py); ctx.stroke();
+        }
+        drawTickLabel(formatAxisTick(val, majorStep), yLabelX, py, yLabelAlign);
       }
-      drawTickLabel(formatAxisTick(val, majorStep), yLabelX, py, yLabelAlign);
     }
 
     ctx.font = 'italic 15px "Times New Roman", Georgia, serif';
@@ -1768,7 +1923,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     }
 
     // Original Asymptotes & Curve
-    if (f.asymptotes.v.length || f.asymptotes.h.length) {
+    if (state.showKeyFeatures && (f.asymptotes.v.length || f.asymptotes.h.length)) {
       drawAsymptotes(f.asymptotes, pal.origCurve, toX, toY, width, height);
     }
     plotCurve(f.fn, pal.origCurve, 2.3, true, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
@@ -1782,7 +1937,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       legendNewText = m.badge(state.param);
 
       const newAs = m.mapAsym(f.asymptotes, state.param);
-      if (newAs.v.length || newAs.h.length) {
+      if (state.showKeyFeatures && (newAs.v.length || newAs.h.length)) {
         drawAsymptotes(newAs, pal.danger, toX, toY, width, height);
       }
 
@@ -1819,55 +1974,57 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         plotCurve(evalNewCurveFn, pal.danger, 3.4, false, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
       }
 
-      // Key points + invariant glow + displacement arrow
-      f.points.forEach((pt) => {
-        const np = m.mapPt(pt, state.param);
-        const oxp = toX(pt.x), oyp = toY(pt.y);
-        const nxp = toX(np.x), nyp = toY(np.y);
+      // Key points + invariant glow + displacement arrow (controlled by state.showKeyFeatures)
+      if (state.showKeyFeatures) {
+        f.points.forEach((pt) => {
+          const np = m.mapPt(pt, state.param);
+          const oxp = toX(pt.x), oyp = toY(pt.y);
+          const nxp = toX(np.x), nyp = toY(np.y);
 
-        ctx.fillStyle = pal.origCurve;
-        ctx.beginPath(); ctx.arc(oxp, oyp, 4, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = pal.origCurve;
+          ctx.beginPath(); ctx.arc(oxp, oyp, 4, 0, Math.PI * 2); ctx.fill();
 
-        const dist = Math.hypot(nxp - oxp, nyp - oyp);
-        if (pt.isVertex && dist > 14) {
-          const ang = Math.atan2(nyp - oyp, nxp - oxp);
-          const ex = nxp - Math.cos(ang) * 9;
-          const ey = nyp - Math.sin(ang) * 9;
+          const dist = Math.hypot(nxp - oxp, nyp - oyp);
+          if (pt.isVertex && dist > 14) {
+            const ang = Math.atan2(nyp - oyp, nxp - oxp);
+            const ex = nxp - Math.cos(ang) * 9;
+            const ey = nyp - Math.sin(ang) * 9;
+            ctx.save();
+            ctx.strokeStyle = pal.primary;
+            ctx.fillStyle = pal.primary;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath(); ctx.moveTo(oxp, oyp); ctx.lineTo(ex, ey); ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(ex, ey);
+            ctx.lineTo(ex - 9 * Math.cos(ang - 0.4), ey - 9 * Math.sin(ang - 0.4));
+            ctx.lineTo(ex - 9 * Math.cos(ang + 0.4), ey - 9 * Math.sin(ang + 0.4));
+            ctx.closePath(); ctx.fill();
+            ctx.restore();
+          }
+
           ctx.save();
-          ctx.strokeStyle = pal.primary;
-          ctx.fillStyle = pal.primary;
-          ctx.lineWidth = 2.2;
-          ctx.beginPath(); ctx.moveTo(oxp, oyp); ctx.lineTo(ex, ey); ctx.stroke();
+          ctx.fillStyle = np.pinned ? pal.success : pal.danger;
+          ctx.strokeStyle = pal.bg;
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(nxp, nyp, np.pinned ? 6.5 : 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+          const coordStr = `(${fmt(np.x)}, ${fmt(np.y)})`;
+          ctx.font = '700 12px "Times New Roman", serif';
+          const tw = ctx.measureText(coordStr).width;
+          const lx = nxp + 9;
+          const ly = pt.isVertex ? nyp + 16 : nyp - 10;
+          ctx.fillStyle = pal.bg;
+          ctx.globalAlpha = 0.86;
           ctx.beginPath();
-          ctx.moveTo(ex, ey);
-          ctx.lineTo(ex - 9 * Math.cos(ang - 0.4), ey - 9 * Math.sin(ang - 0.4));
-          ctx.lineTo(ex - 9 * Math.cos(ang + 0.4), ey - 9 * Math.sin(ang + 0.4));
-          ctx.closePath(); ctx.fill();
+          ctx.roundRect(lx - 3, ly - 10, tw + 6, 15, 4);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = np.pinned ? pal.success : pal.danger;
+          ctx.textAlign = 'left';
+          ctx.fillText(coordStr, lx, ly);
           ctx.restore();
-        }
-
-        ctx.save();
-        ctx.fillStyle = np.pinned ? pal.success : pal.danger;
-        ctx.strokeStyle = pal.bg;
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(nxp, nyp, np.pinned ? 6.5 : 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
-        const coordStr = `(${fmt(np.x)}, ${fmt(np.y)})`;
-        ctx.font = '700 12px "Times New Roman", serif';
-        const tw = ctx.measureText(coordStr).width;
-        const lx = nxp + 9;
-        const ly = pt.isVertex ? nyp + 16 : nyp - 10;
-        ctx.fillStyle = pal.bg;
-        ctx.globalAlpha = 0.86;
-        ctx.beginPath();
-        ctx.roundRect(lx - 3, ly - 10, tw + 6, 15, 4);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = np.pinned ? pal.success : pal.danger;
-        ctx.textAlign = 'left';
-        ctx.fillText(coordStr, lx, ly);
-        ctx.restore();
-      });
+        });
+      }
     } else if (state.studioTab === 'combined') {
       const { combA: a, combB: b, combP: p, combD: d } = state;
       const safeB = Math.abs(b) < 0.05 ? (b >= 0 ? 0.05 : -0.05) : b;
@@ -1892,42 +2049,44 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         v: f.asymptotes.v.map((xv) => (xv - p) / safeB),
         h: f.asymptotes.h.map((yh) => a * yh + d),
       };
-      if (combAs.v.length || combAs.h.length) {
+      if (state.showKeyFeatures && (combAs.v.length || combAs.h.length)) {
         drawAsymptotes(combAs, pal.danger, toX, toY, width, height);
       }
 
       evalNewCurveFn = (x) => a * f.fn(safeB * x + p) + d;
       plotCurve(evalNewCurveFn, pal.danger, 3.4, false, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
 
-      f.points.forEach((pt) => {
-        const nx = (pt.x - p) / safeB;
-        const ny = a * pt.y + d;
-        const nxp = toX(nx), nyp = toY(ny);
-        ctx.fillStyle = pal.origCurve;
-        ctx.beginPath(); ctx.arc(toX(pt.x), toY(pt.y), 3.8, 0, Math.PI * 2); ctx.fill();
+      if (state.showKeyFeatures) {
+        f.points.forEach((pt) => {
+          const nx = (pt.x - p) / safeB;
+          const ny = a * pt.y + d;
+          const nxp = toX(nx), nyp = toY(ny);
+          ctx.fillStyle = pal.origCurve;
+          ctx.beginPath(); ctx.arc(toX(pt.x), toY(pt.y), 3.8, 0, Math.PI * 2); ctx.fill();
 
-        ctx.fillStyle = pal.danger;
-        ctx.strokeStyle = pal.bg;
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(nxp, nyp, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = pal.danger;
+          ctx.strokeStyle = pal.bg;
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(nxp, nyp, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
-        const coordStr = `(${fmt(nx)}, ${fmt(ny)})`;
-        ctx.save();
-        ctx.font = '700 12px "Times New Roman", serif';
-        const tw = ctx.measureText(coordStr).width;
-        const lx = nxp + 9;
-        const ly = pt.isVertex ? nyp + 16 : nyp - 10;
-        ctx.fillStyle = pal.bg;
-        ctx.globalAlpha = 0.86;
-        ctx.beginPath();
-        ctx.roundRect(lx - 3, ly - 10, tw + 6, 15, 4);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = pal.danger;
-        ctx.textAlign = 'left';
-        ctx.fillText(coordStr, lx, ly);
-        ctx.restore();
-      });
+          const coordStr = `(${fmt(nx)}, ${fmt(ny)})`;
+          ctx.save();
+          ctx.font = '700 12px "Times New Roman", serif';
+          const tw = ctx.measureText(coordStr).width;
+          const lx = nxp + 9;
+          const ly = pt.isVertex ? nyp + 16 : nyp - 10;
+          ctx.fillStyle = pal.bg;
+          ctx.globalAlpha = 0.86;
+          ctx.beginPath();
+          ctx.roundRect(lx - 3, ly - 10, tw + 6, 15, 4);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = pal.danger;
+          ctx.textAlign = 'left';
+          ctx.fillText(coordStr, lx, ly);
+          ctx.restore();
+        });
+      }
     } else {
       // Algebraic Derivation Mode ('algebra')
       const deriv = getDerivation();
@@ -1939,7 +2098,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
           v: f.asymptotes.v.map((xv) => (xv - state.algP) / safeB),
           h: f.asymptotes.h.map((yh) => state.algA * yh + state.algD),
         };
-        if (algAs.v.length || algAs.h.length) {
+        if (state.showKeyFeatures && (algAs.v.length || algAs.h.length)) {
           drawAsymptotes(algAs, pal.danger, toX, toY, width, height);
         }
       }
@@ -1949,8 +2108,8 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         plotCurve(evalNewCurveFn, pal.danger, 3.4, false, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
       }
 
-      // Show original & mapped keypoints when parameter-driven
-      if (state.algSource === 'params') {
+      // Show original & mapped keypoints when parameter-driven and showKeyFeatures enabled
+      if (state.showKeyFeatures && state.algSource === 'params') {
         const safeB = Math.abs(state.algB) < 0.05 ? (state.algB >= 0 ? 0.05 : -0.05) : state.algB;
         f.points.forEach((pt) => {
           const nx = (pt.x - state.algP) / safeB;
@@ -1963,81 +2122,113 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
           ctx.strokeStyle = pal.bg;
           ctx.lineWidth = 2;
           ctx.beginPath(); ctx.arc(nxp, nyp, 5.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+          const coordStr = `(${fmt(nx)}, ${fmt(ny)})`;
+          ctx.save();
+          ctx.font = '700 12px "Times New Roman", serif';
+          const tw = ctx.measureText(coordStr).width;
+          const lx = nxp + 9;
+          const ly = pt.isVertex ? nyp + 16 : nyp - 10;
+          ctx.fillStyle = pal.bg;
+          ctx.globalAlpha = 0.86;
+          ctx.beginPath();
+          ctx.roundRect(lx - 3, ly - 10, tw + 6, 15, 4);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = pal.danger;
+          ctx.textAlign = 'left';
+          ctx.fillText(coordStr, lx, ly);
+          ctx.restore();
         });
       }
     }
 
-    // Crisp Legend Pill drawn directly on Canvas (top-left)
-    ctx.save();
-    const prettyOrigName = state.funcId === 'custom'
-      ? (getDerivation().origFormula || f.name)
-      : f.name;
-    const origStr = `f(x) = ${prettyOrigName}`;
-    const lines = [
-      { label: origStr, color: pal.origCurve, dashed: true },
-      ...(legendMidText ? [{ label: legendMidText, color: pal.intermediateCurve, dashed: true }] : []),
-      { label: legendNewText, color: pal.danger, dashed: false },
-    ];
-    ctx.font = '700 13px "Times New Roman", -apple-system, serif';
-    let maxW = 0;
-    lines.forEach((l) => { maxW = Math.max(maxW, ctx.measureText(l.label).width); });
-    const boxW = Math.min(width * 0.44, maxW + 52);
-    const boxH = lines.length * 22 + 16;
-
-    ctx.beginPath();
-    ctx.roundRect(14, 14, boxW, boxH, 11);
-    ctx.fillStyle = pal.card;
-    ctx.globalAlpha = 0.94;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = pal.cardBorder;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    lines.forEach((l, idx) => {
-      const ly = 28 + idx * 22;
+    // Top-left Legend Pill & Usage Hint (each independently toggled!)
+    let legendBottomY = 14;
+    if (state.showLegendOnGraph) {
       ctx.save();
-      ctx.strokeStyle = l.color;
-      ctx.lineWidth = l.dashed ? 2.2 : 3;
-      if (l.dashed) ctx.setLineDash([5, 4]);
-      ctx.beginPath(); ctx.moveTo(24, ly); ctx.lineTo(44, ly); ctx.stroke();
+      const prettyOrigName = state.funcId === 'custom'
+        ? (getDerivation().origFormula || f.name)
+        : f.name;
+      const origStr = `f(x) = ${prettyOrigName}`;
+      const lines = [
+        { label: origStr, color: pal.origCurve, dashed: true },
+        ...(legendMidText ? [{ label: legendMidText, color: pal.intermediateCurve, dashed: true }] : []),
+        { label: legendNewText, color: pal.danger, dashed: false },
+      ];
+      ctx.font = '700 13px "Times New Roman", -apple-system, serif';
+      let maxW = 0;
+      lines.forEach((l) => { maxW = Math.max(maxW, ctx.measureText(l.label).width); });
+      const boxW = Math.min(width * 0.44, maxW + 52);
+      const boxH = lines.length * 22 + 16;
+
+      ctx.beginPath();
+      ctx.roundRect(14, 14, boxW, boxH, 11);
+      ctx.fillStyle = pal.card;
+      ctx.globalAlpha = 0.94;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = pal.cardBorder;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      lines.forEach((l, idx) => {
+        const ly = 28 + idx * 22;
+        ctx.save();
+        ctx.strokeStyle = l.color;
+        ctx.lineWidth = l.dashed ? 2.2 : 3;
+        if (l.dashed) ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.moveTo(24, ly); ctx.lineTo(44, ly); ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = idx === lines.length - 1 ? l.color : pal.text;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(l.label, 52, ly);
+      });
+      legendBottomY = 14 + boxH + 7;
       ctx.restore();
+    }
 
-      ctx.fillStyle = idx === lines.length - 1 ? l.color : pal.text;
+    if (state.showUsageHintOnGraph) {
+      ctx.save();
+      ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
+      ctx.fillStyle = pal.muted;
       ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(l.label, 52, ly);
-    });
+      ctx.textBaseline = 'top';
+      const hintText = width < 720
+        ? (en ? 'Drag curve/cards · Pan bg · Pinch zoom' : '拖曲线/卡片 · 拖空白平移 · 双指缩放')
+        : (en
+          ? 'Drag curve to transform · Drag cards to move · Drag blank space to pan · Wheel/Pinch zoom'
+          : '拖曲线变换 ｜ 拖标注卡移动 ｜ 拖空白无限平移 ｜ 滚轮/双指缩放');
+      ctx.fillText(hintText, 16, legendBottomY);
+      legendBottomY += 18;
+      ctx.restore();
+    }
 
-    const legendBottomY = 14 + boxH + 18;
-    ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
-    ctx.fillStyle = pal.muted;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    const hintText = width < 720
-      ? (en ? 'Drag curve/cards · Pan bg · Pinch zoom' : '拖曲线/卡片 · 拖空白平移 · 双指缩放')
-      : (en
-        ? 'Drag curve to transform · Drag cards to move · Drag blank space to pan · Wheel/Pinch zoom'
-        : '拖曲线变换 ｜ 拖标注卡移动 ｜ 拖空白无限平移 ｜ 滚轮/双指缩放');
-    ctx.fillText(hintText, 16, 14 + boxH + 7);
-    ctx.restore();
-
-    // On-Canvas Pedagogical Callouts (Algebraic Derivation Cards OR Edexcel Textbook Callout)
-    const shouldShowAlgebraCards = state.studioTab === 'algebra' || state.showAlgebraOnGraph;
-    if (shouldShowAlgebraCards) {
-      const deriv = getDerivation();
-      drawAlgebraicCalloutCards(f, deriv, evalNewCurveFn, pal, en, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY, legendBottomY);
-    } else if (state.studioTab === 'single' && state.showTextbookOnGraph) {
+    // INDEPENDENT On-Canvas Pedagogical Callouts:
+    // Both Textbook Terminology Card AND Algebraic Derivation Card can be shown simultaneously with ZERO conflict!
+    if (state.showTextbookOnGraph) {
       drawTextbookCalloutCard(evalNewCurveFn, pal, en, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
     } else {
+      cardBounds.tbCard = null;
+    }
+
+    if (state.showAlgebraOnGraph) {
+      const deriv = getDerivation();
+      const stackedTopY = cardBounds.tbCard ? (cardBounds.tbCard.y + cardBounds.tbCard.h + 12) : 14;
+      drawAlgebraicCalloutCards(f, deriv, evalNewCurveFn, pal, en, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY, legendBottomY, stackedTopY);
+    } else {
       cardBounds.orig = null;
-      cardBounds.newCard = null;
+      cardBounds.algCard = null;
     }
   }
 
   function animateTo(val) {
+    const before = snapState();
     playing = false;
     targetAnim = { start: state.param, end: val, t: 0, duration: 0.7 };
+    recordUndo(before, { ...before, param: val });
     renderControls();
   }
 
@@ -2151,11 +2342,11 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       }
     }
 
-    // Sync active highlight on quick-form chips
+    // Sync active highlight on editable quick-form bubbles
     const normSym = state.algSymbolicExpr.replace(/\s+/g, '');
-    controlsEl.querySelectorAll('[data-algquick]').forEach((btn) => {
-      const qf = ALGEBRA_QUICK_FORMS[parseInt(btn.dataset.algquick, 10)];
-      if (qf) btn.classList.toggle('active', normSym === qf.expr.replace(/\s+/g, ''));
+    controlsEl.querySelectorAll('[data-algid]').forEach((wrap) => {
+      const qf = editablePresets.algebra.find((item) => item.id === wrap.dataset.algid);
+      if (qf) wrap.classList.toggle('active', normSym === qf.expr.replace(/\s+/g, ''));
     });
   }
 
@@ -2250,32 +2441,90 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
   }
 
   function selectSingleMode(idx) {
-    state.studioTab = 'single';
-    state.modeIdx = idx;
-    playing = false;
-    targetAnim = null;
-    bubbleEditor = null;
-    state.param = SINGLE_MODES[idx].init;
+    applyWithUndo(() => {
+      state.studioTab = 'single';
+      state.modeIdx = idx;
+      playing = false;
+      targetAnim = null;
+      presetEditor = null;
+      state.param = SINGLE_MODES[idx].init;
+    });
     renderControls();
     draw();
   }
 
-  function getModeCustomPresets(modeIdx) {
-    const list = customPresets[String(modeIdx)];
-    return Array.isArray(list) ? list : [];
+  function getSinglePresets(modeIdx) {
+    const list = editablePresets.single[String(modeIdx)];
+    return Array.isArray(list) ? list : buildDefaultSinglePresets(modeIdx);
   }
 
-  function setModeCustomPresets(modeIdx, list) {
-    customPresets[String(modeIdx)] = list;
-    saveCustomPresets(customPresets);
+  function setSinglePresets(modeIdx, list) {
+    editablePresets.single[String(modeIdx)] = list;
+    saveEditablePresets(editablePresets);
+  }
+
+  function setCombinedPresets(list) {
+    editablePresets.combined = list;
+    saveEditablePresets(editablePresets);
+  }
+
+  function setAlgebraPresets(list) {
+    editablePresets.algebra = list;
+    saveEditablePresets(editablePresets);
+  }
+
+  function renderDisplayOptionsCard(en) {
+    return `
+      <!-- Dedicated Stage Overlays & Coordinate Axes Visibility Card -->
+      <div class="ctrl-card">
+        <div class="ctrl-card-title">
+          <span>👁️ ${en ? 'Stage Overlays & Axes' : '画面信息框与坐标系显示'}</span>
+        </div>
+        <div class="display-toggle-group">
+          <div class="display-subhead">${en ? 'On-Graph Info Boxes' : '图像信息框（独立控制）'}</div>
+          <label class="toggle-switch-row">
+            <span>${en ? 'Textbook terminology box' : '在图像旁显示课本术语框'}</span>
+            <input type="checkbox" id="tf-opt-tb" ${state.showTextbookOnGraph ? 'checked' : ''} />
+          </label>
+          <label class="toggle-switch-row">
+            <span>${en ? 'Algebraic derivation box' : '在图像旁显示代数变形过程'}</span>
+            <input type="checkbox" id="tf-opt-alg" ${state.showAlgebraOnGraph ? 'checked' : ''} />
+          </label>
+          <label class="toggle-switch-row">
+            <span>${en ? 'Top-left function legend' : '显示左上角函数图例框'}</span>
+            <input type="checkbox" id="tf-opt-legend" ${state.showLegendOnGraph ? 'checked' : ''} />
+          </label>
+          <label class="toggle-switch-row">
+            <span>${en ? 'Operation usage hints' : '显示软件操作功能提示'}</span>
+            <input type="checkbox" id="tf-opt-hint" ${state.showUsageHintOnGraph ? 'checked' : ''} />
+          </label>
+          <label class="toggle-switch-row">
+            <span>${en ? 'Viewport zoom % pill' : '显示右上角视角百分比'}</span>
+            <input type="checkbox" id="tf-opt-zoom" ${state.showZoomPill ? 'checked' : ''} />
+          </label>
+
+          <div class="display-subhead">${en ? 'Coordinate System' : '坐标系显示'}</div>
+          <label class="toggle-switch-row">
+            <span>${en ? 'X / Y axis ticks & numbers' : '显示 X/Y 轴刻度与数字'}</span>
+            <input type="checkbox" id="tf-opt-ticks" ${state.showAxisTicks ? 'checked' : ''} />
+          </label>
+          <label class="toggle-switch-row">
+            <span>${en ? 'Intercepts, vertices & asymptotes' : '显示交点、顶点、渐近线等关键特征'}</span>
+            <input type="checkbox" id="tf-opt-features" ${state.showKeyFeatures ? 'checked' : ''} />
+          </label>
+        </div>
+      </div>
+    `;
   }
 
   function renderControls() {
     const en = getLang() === 'en';
     const m = SINGLE_MODES[state.modeIdx];
-    const modeCustoms = getModeCustomPresets(state.modeIdx);
-    const sliderMin = Math.min(m.min, state.param, ...modeCustoms.map((p) => p.val));
-    const sliderMax = Math.max(m.max, state.param, ...modeCustoms.map((p) => p.val));
+    const singlePresets = getSinglePresets(state.modeIdx);
+    const combPresets = editablePresets.combined;
+    const algPresets = editablePresets.algebra;
+    const sliderMin = Math.min(m.min, state.param, ...singlePresets.map((p) => p.val));
+    const sliderMax = Math.max(m.max, state.param, ...singlePresets.map((p) => p.val));
 
     controlsEl.innerHTML = `
       <!-- Studio Mode & Base Function -->
@@ -2304,9 +2553,9 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
               <span>${en ? 'Editable f(x) formula' : '原函数公式 f(x) ='}</span>
               ${state.funcId !== 'custom' ? `<span style="font-size:11px;color:var(--text-muted);">${en ? 'Edit to customize' : '直接改写即切换自定义'}</span>` : ''}
             </div>
-            <input id="tf-custom-input" type="text" class="text-input" value="${escapeHtml(state.funcId === 'custom' ? state.customExpr : getActiveFunc().expr)}" placeholder="e.g. x^2 - 4x, (x-2)^2 - 1, 2/(x-1), 2sin(x)" />
+            <input id="tf-custom-input" type="text" class="text-input" value="${escapeHtml(state.funcId === 'custom' ? state.customExpr : getActiveFunc().expr)}" placeholder="e.g. x^2 - 4x, (x-2)^2 - 1, 2^x, 2/(x-1)" />
             <div id="tf-custom-err" style="font-size:11.5px;color:${(state.funcId === 'custom' && customCompiled.error) ? 'var(--danger)' : 'var(--success)'};">
-              ${(state.funcId === 'custom' && customCompiled.error) ? `⚠️ ${escapeHtml(customCompiled.error)}` : (en ? '✓ Supports + − × ÷ ^ sin cos abs sqrt exp ln' : '✓ 支持任意公式（2x, ^, sin, cos, abs, sqrt, exp, ln）')}
+              ${(state.funcId === 'custom' && customCompiled.error) ? `⚠️ ${escapeHtml(customCompiled.error)}` : (en ? '✓ Supports + − × ÷ ^ sin cos abs sqrt exp ln' : '✓ 支持任意公式（2x, 2^x, sin, cos, abs, sqrt, exp, ln）')}
             </div>
           </div>
         ` : ''}
@@ -2329,36 +2578,36 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
           </div>
         </div>
 
-        <!-- Single Parameter Control -->
+        <!-- Single Parameter Control (ALL presets freely editable!) -->
         <div class="ctrl-card">
           <div class="ctrl-card-title">
             <span>${en ? m.sliderLabel.en : m.sliderLabel.bi}</span>
+            <button class="preset-btn" id="tf-single-preset-restore" type="button" title="${en ? 'Restore default presets' : '恢复默认推荐预设'}">↺ ${en ? 'Defaults' : '默认'}</button>
           </div>
           <div class="ctrl-slider-line">
             <input type="range" id="tf-param-range" min="${sliderMin}" max="${sliderMax}" step="0.02" value="${state.param}" />
             <input type="number" class="ctrl-num-input" id="tf-param-num" step="0.1" value="${fmt(state.param)}" />
           </div>
           <div class="preset-grid">
-            ${m.presets.map((p) => `<button class="preset-btn" data-tpreset="${p.val}" type="button">${p.label}</button>`).join('')}
-            ${modeCustoms.map((cp) => `
-              <span class="custom-bubble" data-cpid="${escapeHtml(cp.id)}">
-                <button class="custom-bubble-apply" data-tpreset="${cp.val}" type="button" title="${en ? 'Jump to value' : '点击演示该参数'}">${escapeHtml(cp.label)}</button>
-                <button class="custom-bubble-act edit" data-cpedit="${escapeHtml(cp.id)}" type="button" title="${en ? 'Edit bubble' : '编辑快捷值'}">✎</button>
-                <button class="custom-bubble-act del" data-cpdel="${escapeHtml(cp.id)}" type="button" title="${en ? 'Delete bubble' : '删除快捷值'}">×</button>
+            ${singlePresets.map((cp) => `
+              <span class="custom-bubble ${Math.abs(state.param - cp.val) < 1e-4 ? 'active' : ''}" data-spid="${escapeHtml(cp.id)}">
+                <button class="custom-bubble-apply" data-tpreset="${cp.val}" type="button" title="${en ? 'Apply preset' : '点击应用该预设'}">${escapeHtml(cp.label)}</button>
+                <button class="custom-bubble-act edit" data-spedit="${escapeHtml(cp.id)}" type="button" title="${en ? 'Edit preset' : '编辑预设'}">✎</button>
+                <button class="custom-bubble-act del" data-spdel="${escapeHtml(cp.id)}" type="button" title="${en ? 'Delete preset' : '删除预设'}">×</button>
               </span>
             `).join('')}
-            <button class="preset-btn add-bubble-btn" id="tf-add-bubble" type="button">+ ${en ? 'Add a=?' : '添加 a=？'}</button>
+            <button class="preset-btn add-bubble-btn" id="tf-add-single-preset" type="button">+ ${en ? 'Add Preset' : '添加预设'}</button>
           </div>
-          ${bubbleEditor ? `
-            <div class="bubble-editor" id="tf-bubble-editor">
+          ${presetEditor && presetEditor.scope === 'single' ? `
+            <div class="bubble-editor" id="tf-preset-editor">
               <div class="bubble-editor-row">
-                <label for="tf-be-val">a =</label>
-                <input id="tf-be-val" class="bubble-editor-val" type="number" step="0.1" value="${escapeHtml(bubbleEditor.val)}" />
-                <input id="tf-be-label" class="bubble-editor-label" type="text" value="${escapeHtml(bubbleEditor.label)}" placeholder="${en ? 'Optional label (auto if blank)' : '备注标签（留空自动生成）'}" />
+                <label for="tf-pe-val">a =</label>
+                <input id="tf-pe-val" class="bubble-editor-val" type="number" step="0.1" value="${escapeHtml(presetEditor.val)}" />
+                <input id="tf-pe-label" class="bubble-editor-label" type="text" value="${escapeHtml(presetEditor.label)}" placeholder="${en ? 'Label (auto if blank)' : '名称（留空自动生成）'}" />
               </div>
               <div class="bubble-editor-actions">
-                <button class="preset-btn" id="tf-be-cancel" type="button">${en ? 'Cancel' : '取消'}</button>
-                <button class="preset-btn active" id="tf-be-save" type="button">✓ ${bubbleEditor.mode === 'edit' ? (en ? 'Update' : '更新') : (en ? 'Save Bubble' : '保存快捷值')}</button>
+                <button class="preset-btn" id="tf-pe-cancel" type="button">${en ? 'Cancel' : '取消'}</button>
+                <button class="preset-btn active" id="tf-pe-save" type="button">✓ ${presetEditor.mode === 'edit' ? (en ? 'Update' : '保存修改') : (en ? 'Add' : '添加')}</button>
               </div>
             </div>
           ` : ''}
@@ -2369,15 +2618,9 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
           <div class="ctrl-card-title"><span>${en ? 'A-Level Textbook Terminology' : 'A-Level 课本标准术语（Edexcel P1）'}</span></div>
           <div class="callout-box success textbook-box" id="tf-ms-box"></div>
           <div class="callout-box warn">${en ? m.rule.en : m.rule.bi}</div>
-          <label class="toggle-switch-row">
-            <span>${en ? 'Textbook callout on graph' : '在图像旁显示课本术语框'}</span>
-            <input type="checkbox" id="tf-toggle-tb" ${state.showTextbookOnGraph ? 'checked' : ''} />
-          </label>
-          <label class="toggle-switch-row">
-            <span>${en ? 'Algebraic derivation on graph' : '在图像旁显示代数变形过程'}</span>
-            <input type="checkbox" id="tf-toggle-alg" ${state.showAlgebraOnGraph ? 'checked' : ''} />
-          </label>
         </div>
+
+        ${renderDisplayOptionsCard(en)}
 
         <!-- Keypoints Table -->
         <div class="ctrl-card">
@@ -2394,17 +2637,44 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
           </table>
         </div>
       ` : state.studioTab === 'combined' ? `
-        <!-- Combined Transformation Controls -->
+        <!-- Combined Transformation Controls (ALL presets freely editable!) -->
         <div class="ctrl-card">
           <div class="ctrl-card-title">
             <span>${en ? 'Combined: y = a·f(bx + p) + d' : '复合参数：y = a·f(bx + p) + d'}</span>
+            <button class="preset-btn" id="tf-comb-preset-restore" type="button" title="${en ? 'Restore default presets' : '恢复默认推荐预设'}">↺ ${en ? 'Defaults' : '默认'}</button>
           </div>
           <div class="preset-grid">
-            <button class="preset-btn" data-cpreset="trap" type="button">f(2x + 3) ${en ? 'Trap' : '经典陷阱'}</button>
-            <button class="preset-btn" data-cpreset="combo" type="button">2f(x − 1) + 2</button>
-            <button class="preset-btn" data-cpreset="reflect" type="button">−f(0.5x) + 1</button>
-            <button class="preset-btn" data-cpreset="identity" type="button">${en ? 'Identity' : '归零'}</button>
+            ${combPresets.map((cp) => `
+              <span class="custom-bubble ${
+                Math.abs(state.combA - cp.a) < 1e-4 &&
+                Math.abs(state.combB - cp.b) < 1e-4 &&
+                Math.abs(state.combP - cp.p) < 1e-4 &&
+                Math.abs(state.combD - cp.d) < 1e-4 ? 'active' : ''
+              }" data-cpid="${escapeHtml(cp.id)}">
+                <button class="custom-bubble-apply" data-capply="${escapeHtml(cp.id)}" type="button">${escapeHtml(cp.label)}</button>
+                <button class="custom-bubble-act edit" data-cedit="${escapeHtml(cp.id)}" type="button" title="${en ? 'Edit preset' : '编辑预设'}">✎</button>
+                <button class="custom-bubble-act del" data-cdel="${escapeHtml(cp.id)}" type="button" title="${en ? 'Delete preset' : '删除预设'}">×</button>
+              </span>
+            `).join('')}
+            <button class="preset-btn add-bubble-btn" id="tf-add-comb-preset" type="button">+ ${en ? 'Add Preset' : '添加预设'}</button>
           </div>
+          ${presetEditor && presetEditor.scope === 'combined' ? `
+            <div class="bubble-editor" id="tf-preset-editor">
+              <div class="bubble-editor-grid">
+                <div class="be-field"><label>a =</label><input id="tf-ce-a" type="number" step="0.1" value="${escapeHtml(presetEditor.a)}" /></div>
+                <div class="be-field"><label>b =</label><input id="tf-ce-b" type="number" step="0.1" value="${escapeHtml(presetEditor.b)}" /></div>
+                <div class="be-field"><label>p =</label><input id="tf-ce-p" type="number" step="0.1" value="${escapeHtml(presetEditor.p)}" /></div>
+                <div class="be-field"><label>d =</label><input id="tf-ce-d" type="number" step="0.1" value="${escapeHtml(presetEditor.d)}" /></div>
+              </div>
+              <div class="bubble-editor-row">
+                <input id="tf-ce-label" class="bubble-editor-label" type="text" value="${escapeHtml(presetEditor.label)}" placeholder="${en ? 'Label (auto if blank)' : '名称（留空自动生成）'}" />
+              </div>
+              <div class="bubble-editor-actions">
+                <button class="preset-btn" id="tf-pe-cancel" type="button">${en ? 'Cancel' : '取消'}</button>
+                <button class="preset-btn active" id="tf-pe-save" type="button">✓ ${presetEditor.mode === 'edit' ? (en ? 'Update' : '保存修改') : (en ? 'Add' : '添加')}</button>
+              </div>
+            </div>
+          ` : ''}
 
           <div class="ctrl-row">
             <div class="ctrl-label-line"><span>a (${en ? 'Vertical Stretch / Reflect' : '纵向伸缩/翻折'})</span></div>
@@ -2446,31 +2716,51 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
             <span>${en ? 'Show Step-1 Intermediate Curve' : '显示第一步中间虚线曲线'}</span>
             <input type="checkbox" id="tf-show-mid" ${state.showIntermediate ? 'checked' : ''} />
           </label>
-          <label class="toggle-switch-row">
-            <span>${en ? 'Algebraic derivation on graph' : '在图像旁显示代数变形过程'}</span>
-            <input type="checkbox" id="tf-toggle-alg" ${state.showAlgebraOnGraph ? 'checked' : ''} />
-          </label>
           <div class="preset-grid">
             <button class="preset-btn ${state.combOrder === 'shift-first' ? 'active' : ''}" data-corder="shift-first" type="button">${en ? 'Shift → Stretch' : '先平移 → 后伸缩'}</button>
             <button class="preset-btn ${state.combOrder === 'stretch-first' ? 'active' : ''}" data-corder="stretch-first" type="button">${en ? 'Stretch → Shift' : '先伸缩 → 后平移'}</button>
           </div>
           <div class="callout-box warn textbook-box" id="tf-comb-steps"></div>
         </div>
+
+        ${renderDisplayOptionsCard(en)}
       ` : `
-        <!-- NEW: Algebraic Derivation Mode (代数变形模式) -->
+        <!-- Algebraic Derivation Mode (ALL quick-form presets freely editable!) -->
         <div class="ctrl-card">
           <div class="ctrl-card-title">
             <span>${en ? 'Symbolic Transformation y = …' : '符号变换式 y = …（任意 f 表达式）'}</span>
+            <button class="preset-btn" id="tf-alg-preset-restore" type="button" title="${en ? 'Restore default presets' : '恢复默认推荐预设'}">↺ ${en ? 'Defaults' : '默认'}</button>
           </div>
           <div class="ctrl-row">
             <input id="tf-alg-sym-input" type="text" class="text-input" value="${escapeHtml(state.algSymbolicExpr)}" placeholder="e.g. f(2x), 2*f(x+1)+3, -f(-x), f(x^2)+1" />
             <div id="tf-alg-sym-err" style="font-size:11.5px;"></div>
           </div>
           <div class="preset-grid">
-            ${ALGEBRA_QUICK_FORMS.map((qf, idx) => `
-              <button class="preset-btn ${state.algSymbolicExpr.replace(/\s+/g, '') === qf.expr.replace(/\s+/g, '') ? 'active' : ''}" data-algquick="${idx}" type="button">${qf.label}</button>
+            ${algPresets.map((qf) => `
+              <span class="custom-bubble ${state.algSymbolicExpr.replace(/\s+/g, '') === qf.expr.replace(/\s+/g, '') ? 'active' : ''}" data-algid="${escapeHtml(qf.id)}">
+                <button class="custom-bubble-apply" data-algapply="${escapeHtml(qf.id)}" type="button">${escapeHtml(qf.label)}</button>
+                <button class="custom-bubble-act edit" data-algedit="${escapeHtml(qf.id)}" type="button" title="${en ? 'Edit preset' : '编辑预设'}">✎</button>
+                <button class="custom-bubble-act del" data-algdel="${escapeHtml(qf.id)}" type="button" title="${en ? 'Delete preset' : '删除预设'}">×</button>
+              </span>
             `).join('')}
+            <button class="preset-btn add-bubble-btn" id="tf-add-alg-preset" type="button">+ ${en ? 'Add Form' : '添加表达式'}</button>
           </div>
+          ${presetEditor && presetEditor.scope === 'algebra' ? `
+            <div class="bubble-editor" id="tf-preset-editor">
+              <div class="bubble-editor-row">
+                <label for="tf-ae-expr">y =</label>
+                <input id="tf-ae-expr" class="bubble-editor-label" type="text" value="${escapeHtml(presetEditor.expr)}" placeholder="e.g. 3*f(2x - 1) + 4" />
+              </div>
+              <div class="bubble-editor-row">
+                <label for="tf-ae-label">${en ? 'Tag' : '名称'}</label>
+                <input id="tf-ae-label" class="bubble-editor-label" type="text" value="${escapeHtml(presetEditor.label)}" placeholder="${en ? 'Optional display label' : '可选显示标签（留空用公式）'}" />
+              </div>
+              <div class="bubble-editor-actions">
+                <button class="preset-btn" id="tf-pe-cancel" type="button">${en ? 'Cancel' : '取消'}</button>
+                <button class="preset-btn active" id="tf-pe-save" type="button">✓ ${presetEditor.mode === 'edit' ? (en ? 'Update' : '保存修改') : (en ? 'Add' : '添加')}</button>
+              </div>
+            </div>
+          ` : ''}
         </div>
 
         <!-- Step-by-Step Algebraic Derivation Preview (Synced with Canvas Callout Card!) -->
@@ -2520,44 +2810,56 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
             </div>
           </div>
         </div>
+
+        ${renderDisplayOptionsCard(en)}
       `}
     `;
 
     // Wire common controls
     controlsEl.querySelector('#tf-reset-all').addEventListener('click', () => {
-      playing = false; targetAnim = null;
-      if (state.studioTab === 'single') {
-        state.param = SINGLE_MODES[state.modeIdx].init;
-      } else if (state.studioTab === 'combined') {
-        Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
-      } else {
-        Object.assign(state, {
-          algSource: 'params',
-          algA: 1, algB: 1, algP: 0, algD: 0,
-          algSymbolicExpr: 'f(x)',
-        });
-      }
+      applyWithUndo(() => {
+        playing = false; targetAnim = null;
+        if (state.studioTab === 'single') {
+          state.param = SINGLE_MODES[state.modeIdx].init;
+        } else if (state.studioTab === 'combined') {
+          Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
+        } else {
+          Object.assign(state, {
+            algSource: 'params',
+            algA: 1, algB: 1, algP: 0, algD: 0,
+            algSymbolicExpr: 'f(x)',
+          });
+        }
+      });
       resetCameraView();
       renderControls();
     });
 
     controlsEl.querySelectorAll('[data-stab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.studioTab = btn.dataset.stab;
+        const nextTab = btn.dataset.stab;
+        state.studioTab = nextTab;
+        if (nextTab === 'algebra') {
+          state.showAlgebraOnGraph = true;
+        }
         playing = false; targetAnim = null;
+        presetEditor = null;
         cardPos.orig = null;
-        cardPos.newCard = null;
+        cardPos.algCard = null;
+        cardPos.tbCard = null;
         renderControls();
         draw();
       });
     });
 
     controlsEl.querySelector('#tf-func-select').addEventListener('change', (e) => {
-      state.funcId = e.target.value;
-      if (state.funcId !== 'custom') {
-        const chosen = BASE_FUNCTIONS.find((x) => x.id === state.funcId);
-        if (chosen) state.customExpr = chosen.expr;
-      }
+      applyWithUndo(() => {
+        state.funcId = e.target.value;
+        if (state.funcId !== 'custom') {
+          const chosen = BASE_FUNCTIONS.find((x) => x.id === state.funcId);
+          if (chosen) state.customExpr = chosen.expr;
+        }
+      });
       cachedDerivKey = '';
       renderControls();
       draw();
@@ -2585,22 +2887,23 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       });
     }
 
-    const tbToggle = controlsEl.querySelector('#tf-toggle-tb');
-    if (tbToggle) {
-      tbToggle.addEventListener('change', (e) => {
-        state.showTextbookOnGraph = e.target.checked;
+    // Wire ALL 7 Independent Display & Coordinate Toggles
+    const bindDisplayToggle = (id, key, afterFn) => {
+      const el = controlsEl.querySelector(id);
+      if (!el) return;
+      el.addEventListener('change', (e) => {
+        state[key] = e.target.checked;
+        if (afterFn) afterFn(e.target.checked);
         draw();
       });
-    }
-    const algToggle = controlsEl.querySelector('#tf-toggle-alg');
-    if (algToggle) {
-      algToggle.addEventListener('change', (e) => {
-        state.showAlgebraOnGraph = e.target.checked;
-        cardPos.orig = null;
-        cardPos.newCard = null;
-        draw();
-      });
-    }
+    };
+    bindDisplayToggle('#tf-opt-tb', 'showTextbookOnGraph', () => { cardPos.tbCard = null; });
+    bindDisplayToggle('#tf-opt-alg', 'showAlgebraOnGraph', () => { cardPos.orig = null; cardPos.algCard = null; });
+    bindDisplayToggle('#tf-opt-legend', 'showLegendOnGraph');
+    bindDisplayToggle('#tf-opt-hint', 'showUsageHintOnGraph');
+    bindDisplayToggle('#tf-opt-zoom', 'showZoomPill', (checked) => syncZoomPillVis(checked));
+    bindDisplayToggle('#tf-opt-ticks', 'showAxisTicks');
+    bindDisplayToggle('#tf-opt-features', 'showKeyFeatures');
 
     if (state.studioTab === 'single') {
       controlsEl.querySelector('#tf-play').addEventListener('click', () => {
@@ -2614,6 +2917,8 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       });
       const pr = controlsEl.querySelector('#tf-param-range');
       const pn = controlsEl.querySelector('#tf-param-num');
+      let sliderBefore = null;
+      pr.addEventListener('pointerdown', () => { sliderBefore = snapState(); });
       pr.addEventListener('input', () => {
         playing = false; targetAnim = null;
         state.param = parseFloat(pr.value);
@@ -2621,59 +2926,66 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         updateSingleTableAndMS();
         draw();
       });
+      pr.addEventListener('change', () => {
+        if (sliderBefore) { recordUndo(sliderBefore, snapState()); sliderBefore = null; }
+      });
       pn.addEventListener('change', () => {
         playing = false; targetAnim = null;
         const v = parseFloat(pn.value);
         if (Number.isFinite(v)) {
-          state.param = v;
+          applyWithUndo(() => { state.param = v; });
           pr.value = String(v);
           updateSingleTableAndMS();
           draw();
         }
       });
+
       controlsEl.querySelectorAll('[data-tpreset]').forEach((btn) => {
         btn.addEventListener('click', () => animateTo(parseFloat(btn.dataset.tpreset)));
       });
 
-      const addBubbleBtn = controlsEl.querySelector('#tf-add-bubble');
-      if (addBubbleBtn) {
-        addBubbleBtn.addEventListener('click', () => {
-          bubbleEditor = { mode: 'add', val: fmt(state.param), label: '' };
-          renderControls();
-          const valInput = controlsEl.querySelector('#tf-be-val');
-          if (valInput) { valInput.focus(); valInput.select(); }
-        });
-      }
+      controlsEl.querySelector('#tf-single-preset-restore')?.addEventListener('click', () => {
+        setSinglePresets(state.modeIdx, buildDefaultSinglePresets(state.modeIdx));
+        presetEditor = null;
+        renderControls();
+        toast(en ? 'Restored default presets' : '已恢复该模式默认预设');
+      });
 
-      controlsEl.querySelectorAll('[data-cpedit]').forEach((btn) => {
+      controlsEl.querySelector('#tf-add-single-preset')?.addEventListener('click', () => {
+        presetEditor = { scope: 'single', mode: 'add', val: fmt(state.param), label: '' };
+        renderControls();
+        const valInput = controlsEl.querySelector('#tf-pe-val');
+        if (valInput) { valInput.focus(); valInput.select(); }
+      });
+
+      controlsEl.querySelectorAll('[data-spedit]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
-          const id = btn.dataset.cpedit;
-          const item = getModeCustomPresets(state.modeIdx).find((x) => x.id === id);
+          const id = btn.dataset.spedit;
+          const item = getSinglePresets(state.modeIdx).find((x) => x.id === id);
           if (!item) return;
-          bubbleEditor = { mode: 'edit', id: item.id, val: fmt(item.val), label: item.label };
+          presetEditor = { scope: 'single', mode: 'edit', id: item.id, val: fmt(item.val), origVal: item.val, label: item.label, origLabel: item.label };
           renderControls();
-          const valInput = controlsEl.querySelector('#tf-be-val');
+          const valInput = controlsEl.querySelector('#tf-pe-val');
           if (valInput) { valInput.focus(); valInput.select(); }
         });
       });
 
-      controlsEl.querySelectorAll('[data-cpdel]').forEach((btn) => {
+      controlsEl.querySelectorAll('[data-spdel]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
-          const id = btn.dataset.cpdel;
-          const next = getModeCustomPresets(state.modeIdx).filter((x) => x.id !== id);
-          setModeCustomPresets(state.modeIdx, next);
-          if (bubbleEditor?.id === id) bubbleEditor = null;
+          const id = btn.dataset.spdel;
+          setSinglePresets(state.modeIdx, getSinglePresets(state.modeIdx).filter((x) => x.id !== id));
+          if (presetEditor?.id === id) presetEditor = null;
           renderControls();
-          toast(en ? 'Preset bubble deleted' : '已删除快捷演示项');
+          toast(en ? 'Preset deleted' : '已删除该预设');
         });
       });
 
-      if (bubbleEditor) {
-        const valInput = controlsEl.querySelector('#tf-be-val');
-        const labelInput = controlsEl.querySelector('#tf-be-label');
-        const commitBubble = () => {
+      if (presetEditor && presetEditor.scope === 'single') {
+        const valInput = controlsEl.querySelector('#tf-pe-val');
+        const labelInput = controlsEl.querySelector('#tf-pe-label');
+        const commitSingle = () => {
           const rawVal = parseFloat(valInput.value);
           if (!Number.isFinite(rawVal)) {
             toast(en ? 'Please enter a valid number for a' : '请输入有效的数字');
@@ -2685,60 +2997,157 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
             valInput.focus();
             return;
           }
-          const finalLabel = labelInput.value.trim() || formatAutoPresetLabel(state.modeIdx, rawVal);
-          const list = [...getModeCustomPresets(state.modeIdx)];
-          if (bubbleEditor.mode === 'edit' && bubbleEditor.id) {
-            const idx = list.findIndex((x) => x.id === bubbleEditor.id);
+          const typedLbl = labelInput.value.trim();
+          const valChanged = presetEditor.mode === 'edit' && Math.abs(rawVal - (presetEditor.origVal ?? rawVal)) > 1e-6;
+          const finalLabel = (!typedLbl || (valChanged && typedLbl === presetEditor.origLabel))
+            ? formatAutoPresetLabel(state.modeIdx, rawVal)
+            : typedLbl;
+          const list = [...getSinglePresets(state.modeIdx)];
+          if (presetEditor.mode === 'edit' && presetEditor.id) {
+            const idx = list.findIndex((x) => x.id === presetEditor.id);
             if (idx >= 0) list[idx] = { ...list[idx], val: rawVal, label: finalLabel };
           } else {
-            list.push({ id: `cp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, val: rawVal, label: finalLabel });
+            list.push({ id: `sp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, val: rawVal, label: finalLabel });
           }
-          setModeCustomPresets(state.modeIdx, list);
-          bubbleEditor = null;
+          setSinglePresets(state.modeIdx, list);
+          presetEditor = null;
           animateTo(rawVal);
-          toast(en ? `Saved preset: ${finalLabel}` : `已保存快捷演示：${finalLabel}`);
+          toast(en ? `Saved preset: ${finalLabel}` : `已保存预设：${finalLabel}`);
         };
 
-        controlsEl.querySelector('#tf-be-save').addEventListener('click', commitBubble);
-        controlsEl.querySelector('#tf-be-cancel').addEventListener('click', () => {
-          bubbleEditor = null;
+        controlsEl.querySelector('#tf-pe-save').addEventListener('click', commitSingle);
+        controlsEl.querySelector('#tf-pe-cancel').addEventListener('click', () => {
+          presetEditor = null;
           renderControls();
         });
         [valInput, labelInput].forEach((inp) => {
           inp.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') { e.preventDefault(); commitBubble(); }
-            else if (e.key === 'Escape') { e.preventDefault(); bubbleEditor = null; renderControls(); }
+            if (e.key === 'Enter') { e.preventDefault(); commitSingle(); }
+            else if (e.key === 'Escape') { e.preventDefault(); presetEditor = null; renderControls(); }
           });
         });
       }
 
       updateSingleTableAndMS();
     } else if (state.studioTab === 'combined') {
-      controlsEl.querySelectorAll('[data-cpreset]').forEach((btn) => {
+      controlsEl.querySelectorAll('[data-capply]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const k = btn.dataset.cpreset;
-          if (k === 'trap') Object.assign(state, { combA: 1, combB: 2, combP: 3, combD: 0 });
-          else if (k === 'combo') Object.assign(state, { combA: 2, combB: 1, combP: -1, combD: 2 });
-          else if (k === 'reflect') Object.assign(state, { combA: -1, combB: 0.5, combP: 0, combD: 1 });
-          else Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
+          const item = editablePresets.combined.find((x) => x.id === btn.dataset.capply);
+          if (!item) return;
+          applyWithUndo(() => {
+            Object.assign(state, { combA: item.a, combB: item.b, combP: item.p, combD: item.d });
+          });
           renderControls();
           draw();
         });
       });
 
+      controlsEl.querySelector('#tf-comb-preset-restore')?.addEventListener('click', () => {
+        setCombinedPresets(DEFAULT_COMBINED_PRESETS.map((p) => ({ ...p })));
+        presetEditor = null;
+        renderControls();
+        toast(en ? 'Restored default combined presets' : '已恢复默认复合预设');
+      });
+
+      controlsEl.querySelector('#tf-add-comb-preset')?.addEventListener('click', () => {
+        presetEditor = {
+          scope: 'combined', mode: 'add',
+          a: fmt(state.combA), b: fmt(state.combB), p: fmt(state.combP), d: fmt(state.combD),
+          label: '',
+        };
+        renderControls();
+        controlsEl.querySelector('#tf-ce-a')?.focus();
+      });
+
+      controlsEl.querySelectorAll('[data-cedit]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const item = editablePresets.combined.find((x) => x.id === btn.dataset.cedit);
+          if (!item) return;
+          presetEditor = {
+            scope: 'combined', mode: 'edit', id: item.id,
+            a: fmt(item.a), b: fmt(item.b), p: fmt(item.p), d: fmt(item.d),
+            origKey: `${item.a},${item.b},${item.p},${item.d}`,
+            label: item.label, origLabel: item.label,
+          };
+          renderControls();
+          controlsEl.querySelector('#tf-ce-a')?.focus();
+        });
+      });
+
+      controlsEl.querySelectorAll('[data-cdel]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.cdel;
+          setCombinedPresets(editablePresets.combined.filter((x) => x.id !== id));
+          if (presetEditor?.id === id) presetEditor = null;
+          renderControls();
+          toast(en ? 'Combined preset deleted' : '已删除复合预设');
+        });
+      });
+
+      if (presetEditor && presetEditor.scope === 'combined') {
+        const inA = controlsEl.querySelector('#tf-ce-a');
+        const inB = controlsEl.querySelector('#tf-ce-b');
+        const inP = controlsEl.querySelector('#tf-ce-p');
+        const inD = controlsEl.querySelector('#tf-ce-d');
+        const inLbl = controlsEl.querySelector('#tf-ce-label');
+        const commitComb = () => {
+          const a = parseFloat(inA.value);
+          const b = parseFloat(inB.value);
+          const p = parseFloat(inP.value);
+          const d = parseFloat(inD.value);
+          if (![a, b, p, d].every(Number.isFinite)) {
+            toast(en ? 'Please enter valid numbers for a, b, p, d' : '请为 a, b, p, d 输入有效数字');
+            return;
+          }
+          const typedLbl = inLbl.value.trim();
+          const paramsChanged = presetEditor.mode === 'edit' && `${a},${b},${p},${d}` !== presetEditor.origKey;
+          const finalLabel = (!typedLbl || (paramsChanged && typedLbl === presetEditor.origLabel))
+            ? formatAutoCombinedLabel(a, b, p, d)
+            : typedLbl;
+          const list = [...editablePresets.combined];
+          if (presetEditor.mode === 'edit' && presetEditor.id) {
+            const idx = list.findIndex((x) => x.id === presetEditor.id);
+            if (idx >= 0) list[idx] = { ...list[idx], a, b, p, d, label: finalLabel };
+          } else {
+            list.push({ id: `comb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, a, b, p, d, label: finalLabel });
+          }
+          setCombinedPresets(list);
+          presetEditor = null;
+          applyWithUndo(() => { Object.assign(state, { combA: a, combB: b, combP: p, combD: d }); });
+          renderControls();
+          draw();
+          toast(en ? `Saved preset: ${finalLabel}` : `已保存复合预设：${finalLabel}`);
+        };
+        controlsEl.querySelector('#tf-pe-save').addEventListener('click', commitComb);
+        controlsEl.querySelector('#tf-pe-cancel').addEventListener('click', () => { presetEditor = null; renderControls(); });
+        [inA, inB, inP, inD, inLbl].forEach((inp) => {
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commitComb(); }
+            else if (e.key === 'Escape') { e.preventDefault(); presetEditor = null; renderControls(); }
+          });
+        });
+      }
+
       const bindComb = (rId, nId, key) => {
         const r = controlsEl.querySelector(rId);
         const n = controlsEl.querySelector(nId);
+        let beforeSl = null;
+        r.addEventListener('pointerdown', () => { beforeSl = snapState(); });
         r.addEventListener('input', () => {
           state[key] = parseFloat(r.value);
           n.value = fmt(state[key]);
           updateCombinedReadout();
           draw();
         });
+        r.addEventListener('change', () => {
+          if (beforeSl) { recordUndo(beforeSl, snapState()); beforeSl = null; }
+        });
         n.addEventListener('change', () => {
           const v = parseFloat(n.value);
           if (Number.isFinite(v)) {
-            state[key] = v;
+            applyWithUndo(() => { state[key] = v; });
             r.value = String(v);
             updateCombinedReadout();
             draw();
@@ -2773,29 +3182,110 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         draw();
       });
 
-      controlsEl.querySelectorAll('[data-algquick]').forEach((btn) => {
+      controlsEl.querySelectorAll('[data-algapply]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const qf = ALGEBRA_QUICK_FORMS[parseInt(btn.dataset.algquick, 10)];
+          const qf = editablePresets.algebra.find((x) => x.id === btn.dataset.algapply);
           if (!qf) return;
-          state.algSymbolicExpr = qf.expr;
-          if (qf.params) {
-            state.algSource = 'params';
-            state.algA = qf.params.a;
-            state.algB = qf.params.b;
-            state.algP = qf.params.p;
-            state.algD = qf.params.d;
-          } else {
-            state.algSource = 'symbolic';
-          }
+          applyWithUndo(() => {
+            state.algSymbolicExpr = qf.expr;
+            if (qf.params) {
+              state.algSource = 'params';
+              state.algA = qf.params.a;
+              state.algB = qf.params.b;
+              state.algP = qf.params.p;
+              state.algD = qf.params.d;
+            } else {
+              state.algSource = 'symbolic';
+            }
+          });
           cachedDerivKey = '';
           renderControls();
           draw();
         });
       });
 
+      controlsEl.querySelector('#tf-alg-preset-restore')?.addEventListener('click', () => {
+        setAlgebraPresets(DEFAULT_ALGEBRA_PRESETS.map((p) => ({ ...p, params: p.params ? { ...p.params } : null })));
+        presetEditor = null;
+        renderControls();
+        toast(en ? 'Restored default symbolic presets' : '已恢复默认表达式预设');
+      });
+
+      controlsEl.querySelector('#tf-add-alg-preset')?.addEventListener('click', () => {
+        presetEditor = { scope: 'algebra', mode: 'add', expr: state.algSymbolicExpr, label: '' };
+        renderControls();
+        controlsEl.querySelector('#tf-ae-expr')?.focus();
+      });
+
+      controlsEl.querySelectorAll('[data-algedit]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const item = editablePresets.algebra.find((x) => x.id === btn.dataset.algedit);
+          if (!item) return;
+          presetEditor = { scope: 'algebra', mode: 'edit', id: item.id, expr: item.expr, origExpr: item.expr, label: item.label, origLabel: item.label };
+          renderControls();
+          controlsEl.querySelector('#tf-ae-expr')?.focus();
+        });
+      });
+
+      controlsEl.querySelectorAll('[data-algdel]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.algdel;
+          setAlgebraPresets(editablePresets.algebra.filter((x) => x.id !== id));
+          if (presetEditor?.id === id) presetEditor = null;
+          renderControls();
+          toast(en ? 'Expression preset deleted' : '已删除表达式预设');
+        });
+      });
+
+      if (presetEditor && presetEditor.scope === 'algebra') {
+        const inExpr = controlsEl.querySelector('#tf-ae-expr');
+        const inLbl = controlsEl.querySelector('#tf-ae-label');
+        const commitAlg = () => {
+          const expr = inExpr.value.trim();
+          if (!expr) {
+            toast(en ? 'Please enter a valid expression' : '请输入有效的变换表达式');
+            inExpr.focus();
+            return;
+          }
+          const typedLbl = inLbl.value.trim();
+          const exprChanged = presetEditor.mode === 'edit' && expr !== presetEditor.origExpr;
+          const finalLabel = (!typedLbl || (exprChanged && typedLbl === presetEditor.origLabel))
+            ? expr.replace(/\*/g, '')
+            : typedLbl;
+          const list = [...editablePresets.algebra];
+          if (presetEditor.mode === 'edit' && presetEditor.id) {
+            const idx = list.findIndex((x) => x.id === presetEditor.id);
+            if (idx >= 0) list[idx] = { ...list[idx], expr, label: finalLabel, params: null };
+          } else {
+            list.push({ id: `alg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, expr, label: finalLabel, params: null });
+          }
+          setAlgebraPresets(list);
+          presetEditor = null;
+          applyWithUndo(() => {
+            state.algSource = 'symbolic';
+            state.algSymbolicExpr = expr;
+          });
+          cachedDerivKey = '';
+          renderControls();
+          draw();
+          toast(en ? `Saved form: ${finalLabel}` : `已保存表达式预设：${finalLabel}`);
+        };
+        controlsEl.querySelector('#tf-pe-save').addEventListener('click', commitAlg);
+        controlsEl.querySelector('#tf-pe-cancel').addEventListener('click', () => { presetEditor = null; renderControls(); });
+        [inExpr, inLbl].forEach((inp) => {
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commitAlg(); }
+            else if (e.key === 'Escape') { e.preventDefault(); presetEditor = null; renderControls(); }
+          });
+        });
+      }
+
       const bindAlgParam = (rId, nId, key) => {
         const r = controlsEl.querySelector(rId);
         const n = controlsEl.querySelector(nId);
+        let beforeSl = null;
         const applyVal = (v) => {
           state[key] = v;
           state.algSource = 'params';
@@ -2804,16 +3294,20 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
           updateAlgebraPanel();
           draw();
         };
+        r.addEventListener('pointerdown', () => { beforeSl = snapState(); });
         r.addEventListener('input', () => {
           const v = parseFloat(r.value);
           n.value = fmt(v);
           applyVal(v);
         });
+        r.addEventListener('change', () => {
+          if (beforeSl) { recordUndo(beforeSl, snapState()); beforeSl = null; }
+        });
         n.addEventListener('change', () => {
           const v = parseFloat(n.value);
           if (Number.isFinite(v)) {
+            applyWithUndo(() => applyVal(v));
             r.value = String(v);
-            applyVal(v);
           }
         });
       };
@@ -2826,6 +3320,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     }
   }
 
+  syncZoomPillVis(state.showZoomPill);
   renderControls();
   resize();
   rafId = requestAnimationFrame(loop);
@@ -2837,6 +3332,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       customCompiled = compileMathExpr(state.customExpr);
       cachedDerivKey = '';
       playing = false; targetAnim = null;
+      syncZoomPillVis(state.showZoomPill);
       renderControls();
       draw();
       notifyView();

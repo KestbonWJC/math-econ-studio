@@ -22,6 +22,10 @@ class StudioShell {
     this.filterProgram = 'all';
     this.searchQuery = '';
     this.pendingRecording = null;
+    this.recPreviewMode = false;
+    this.recPreviewAspect = '16:9';
+    this.actionHistory = [];
+    this.actionRedo = [];
 
     this.els = {
       catalogDrawer: document.getElementById('catalog-drawer'),
@@ -32,8 +36,11 @@ class StudioShell {
       headerTitle: document.getElementById('header-model-title'),
       headerSubjectBadge: document.getElementById('header-subject-badge'),
       headerBadge: document.getElementById('header-model-badge'),
+      stageViewport: document.getElementById('stage-viewport'),
       stageFrame: document.getElementById('record-target-stage'),
       stageCamera: document.getElementById('stage-camera'),
+      recPreviewBtn: document.getElementById('btn-rec-preview'),
+      recPreviewBar: document.getElementById('rec-preview-bar'),
       viewportZoomPill: document.getElementById('viewport-zoom-pill'),
       viewportZoomLabel: document.getElementById('viewport-zoom-label'),
       btnResetViewport: document.getElementById('btn-reset-viewport'),
@@ -67,6 +74,13 @@ class StudioShell {
       zoomLabelEl: this.els.viewportZoomLabel,
       resetZoomBtnEl: this.els.btnResetViewport,
       onToolChange: (tool) => this.syncToolButtons(tool),
+      onHistoryCommit: () => {
+        this.actionHistory.push({ kind: 'ink' });
+        if (this.actionHistory.length > 120) this.actionHistory.shift();
+        this.actionRedo = [];
+      },
+      onUndoGesture: () => this.performUndo(),
+      onEraserToggleGesture: (nextTool) => this.announceToolToggle(nextTool),
     });
 
     this.recorder = new RecorderEngine({
@@ -151,9 +165,39 @@ class StudioShell {
       this.renderCatalog();
     });
 
-    // Tool buttons
+    // Tool buttons (clicking Eraser while already active toggles back to previous tool, Notability-style!)
     document.querySelectorAll('.tool-btn').forEach((btn) => {
-      btn.addEventListener('click', () => this.ink.setTool(btn.dataset.tool));
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tool;
+        if (target === 'eraser' && this.ink.tool === 'eraser') {
+          const next = this.ink.toggleEraser();
+          this.announceToolToggle(next);
+        } else {
+          this.ink.setTool(target);
+        }
+      });
+    });
+
+    // Global bridge for native iPad WKWebView UIPencilInteraction double-tap if wrapped later
+    window.matheconToggleEraser = () => {
+      const next = this.ink.toggleEraser();
+      this.announceToolToggle(next);
+      return next;
+    };
+    window.addEventListener('apple-pencil-double-tap', () => window.matheconToggleEraser());
+
+    // Recording Preview Mode (toggle recording aspect framing before recording)
+    if (this.els.recPreviewBtn) {
+      this.els.recPreviewBtn.addEventListener('click', () => this.toggleRecPreview());
+    }
+    const exitPreviewBtn = document.getElementById('btn-exit-rec-preview');
+    if (exitPreviewBtn) {
+      exitPreviewBtn.addEventListener('click', () => this.toggleRecPreview(false));
+    }
+    document.querySelectorAll('[data-preview-aspect]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setRecPreviewAspect(btn.dataset.previewAspect);
+      });
     });
 
     // Ink dock controls
@@ -164,8 +208,8 @@ class StudioShell {
         this.ink.setPenSize(parseFloat(btn.dataset.size));
       });
     });
-    document.getElementById('btn-ink-undo').addEventListener('click', () => this.ink.undo());
-    document.getElementById('btn-ink-redo').addEventListener('click', () => this.ink.redo());
+    document.getElementById('btn-ink-undo').addEventListener('click', () => this.performUndo());
+    document.getElementById('btn-ink-redo').addEventListener('click', () => this.performRedo());
     const clearAllInk = () => {
       const hadStrokes = this.ink.clear();
       this.showToast(hadStrokes
@@ -223,8 +267,15 @@ class StudioShell {
     });
     document.getElementById('btn-close-record-modal').addEventListener('click', () => this.closeRecordModal());
     document.getElementById('rec-aspect').addEventListener('change', (e) => {
-      this.els.stageFrame.dataset.aspect = e.target.value;
-      setTimeout(() => this.triggerResize(), 50);
+      const aspect = e.target.value;
+      if (aspect === '16:9' || aspect === '9:16') {
+        this.recPreviewAspect = aspect;
+        this.syncPreviewAspectChips();
+      }
+      if (this.recPreviewMode || aspect !== 'free') {
+        this.els.stageFrame.dataset.aspect = aspect;
+        setTimeout(() => this.triggerResize(), 50);
+      }
     });
     document.getElementById('rec-scope').addEventListener('change', (e) => {
       if (e.target.value === 'full') {
@@ -311,8 +362,8 @@ class StudioShell {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) this.ink.redo();
-        else this.ink.undo();
+        if (e.shiftKey) this.performRedo();
+        else this.performUndo();
         return;
       }
 
@@ -320,8 +371,12 @@ class StudioShell {
       if (key === 'v') this.ink.setTool('interact');
       else if (key === 'd') this.ink.setTool('pen');
       else if (key === 'g') this.ink.setTool('highlighter');
-      else if (key === 'e') this.ink.setTool('eraser');
+      else if (key === 'e') {
+        const next = this.ink.toggleEraser();
+        this.announceToolToggle(next);
+      }
       else if (key === 'l') this.ink.setTool('laser');
+      else if (key === 'p') this.toggleRecPreview();
       else if (key === 's') this.toggleScratchpad();
       else if (key === 'h') this.toggleCleanStage();
       else if (key === 'm') {
@@ -343,6 +398,124 @@ class StudioShell {
     document.querySelectorAll('.tool-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tool === tool);
     });
+  }
+
+  announceToolToggle(tool) {
+    const en = getLang() === 'en';
+    const map = {
+      eraser: en ? '🧹 Switched to Eraser' : '🧹 已切换至橡皮擦',
+      pen: en ? '✏️ Back to Pen' : '✏️ 已切回钢笔',
+      highlighter: en ? '🖍️ Back to Highlighter' : '🖍️ 已切回荧光笔',
+      laser: en ? '🔴 Back to Laser' : '🔴 已切回激光笔',
+      interact: en ? '🖱️ Back to Interact' : '🖱️ 已切回操控',
+    };
+    this.showToast(map[tool] || tool);
+  }
+
+  pushModelUndo(beforeState, afterState) {
+    if (!beforeState || !afterState) return;
+    if (JSON.stringify(beforeState) === JSON.stringify(afterState)) return;
+    this.actionHistory.push({ kind: 'model', before: beforeState, after: afterState });
+    if (this.actionHistory.length > 120) this.actionHistory.shift();
+    this.actionRedo = [];
+  }
+
+  performUndo() {
+    if (this.actionHistory.length === 0) {
+      this.showToast(getLang() === 'en' ? 'Nothing to undo' : '没有可撤销的操作');
+      return false;
+    }
+    const entry = this.actionHistory.pop();
+    if (entry.kind === 'ink') {
+      const ok = this.ink.undo();
+      if (ok) {
+        this.actionRedo.push(entry);
+        this.showToast(getLang() === 'en' ? '↶ Undo stroke' : '↶ 已撤销上一笔');
+        return true;
+      }
+      return false;
+    }
+    if (entry.kind === 'model' && this.activeModelInstance?.setState) {
+      this.activeModelInstance.setState(entry.before);
+      this.actionRedo.push(entry);
+      this.showToast(getLang() === 'en' ? '↶ Undo parameter change' : '↶ 已撤销上一步参数改动');
+      return true;
+    }
+    return false;
+  }
+
+  performRedo() {
+    if (this.actionRedo.length === 0) {
+      this.showToast(getLang() === 'en' ? 'Nothing to redo' : '没有可重做的操作');
+      return false;
+    }
+    const entry = this.actionRedo.pop();
+    if (entry.kind === 'ink') {
+      const ok = this.ink.redo();
+      if (ok) {
+        this.actionHistory.push(entry);
+        this.showToast(getLang() === 'en' ? '↷ Redo stroke' : '↷ 已重做笔迹');
+        return true;
+      }
+      return false;
+    }
+    if (entry.kind === 'model' && this.activeModelInstance?.setState) {
+      this.activeModelInstance.setState(entry.after);
+      this.actionHistory.push(entry);
+      this.showToast(getLang() === 'en' ? '↷ Redo parameter change' : '↷ 已重做参数改动');
+      return true;
+    }
+    return false;
+  }
+
+  syncPreviewAspectChips() {
+    document.querySelectorAll('[data-preview-aspect]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.previewAspect === this.recPreviewAspect);
+    });
+    const recAspectSel = document.getElementById('rec-aspect');
+    if (recAspectSel && (this.recPreviewAspect === '16:9' || this.recPreviewAspect === '9:16')) {
+      recAspectSel.value = this.recPreviewAspect;
+    }
+  }
+
+  setRecPreviewAspect(aspect) {
+    this.recPreviewAspect = aspect;
+    this.syncPreviewAspectChips();
+    if (this.recPreviewMode) {
+      this.els.stageFrame.dataset.aspect = aspect;
+      setTimeout(() => this.triggerResize(), 50);
+    }
+  }
+
+  toggleRecPreview(force) {
+    const next = force !== undefined ? force : !this.recPreviewMode;
+    this.recPreviewMode = next;
+
+    const recAspectSel = document.getElementById('rec-aspect');
+    if (next) {
+      const selVal = recAspectSel?.value;
+      if (selVal === '16:9' || selVal === '9:16') {
+        this.recPreviewAspect = selVal;
+      }
+      this.syncPreviewAspectChips();
+      this.els.stageFrame.dataset.aspect = this.recPreviewAspect;
+    } else {
+      this.els.stageFrame.dataset.aspect = 'free';
+    }
+
+    this.els.recPreviewBtn?.classList.toggle('active', next);
+    this.els.recPreviewBar?.classList.toggle('hidden', !next);
+    this.els.stageViewport?.classList.toggle('rec-preview-active', next);
+    this.els.stageFrame.classList.toggle('rec-preview-active', next);
+
+    setTimeout(() => this.triggerResize(), 50);
+    if (next) {
+      this.showToast(getLang() === 'en'
+        ? `Recording framing preview (${this.recPreviewAspect}) active`
+        : `已进入录屏预演视角（${this.recPreviewAspect} 画幅）`);
+    } else {
+      this.showToast(getLang() === 'en' ? 'Exited recording preview' : '已退出录屏预演，恢复自由窗口');
+    }
   }
 
   toggleScratchpad(forceState) {
@@ -465,7 +638,10 @@ class StudioShell {
     }
     this.els.modelStage.innerHTML = '';
     this.els.modelControls.innerHTML = '';
+    this.actionHistory = [];
+    this.actionRedo = [];
     this.ink.setViewportAdapter(null);
+    this.ink.setZoomPillEnabled(true);
     this.ink.setStrokes([]);
     this.ink.resetViewport();
 
@@ -480,6 +656,8 @@ class StudioShell {
       controlsEl: this.els.modelControls,
       toast: (msg) => this.showToast(msg),
       onViewportChange: () => this.ink.notifyViewportChanged(),
+      setZoomPillVisible: (visible) => this.ink.setZoomPillEnabled(visible),
+      pushModelUndo: (before, after) => this.pushModelUndo(before, after),
     });
     this.ink.setViewportAdapter(this.activeModelInstance?.viewportAdapter || null);
     setTimeout(() => this.triggerResize(), 40);

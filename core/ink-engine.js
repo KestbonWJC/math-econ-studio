@@ -8,8 +8,11 @@
 
 import { getPalette, t, UI_STRINGS } from './theme-i18n.js';
 
+const LASER_HOLD_MS = 1800; // Full-opacity hold time after releasing laser stroke
+const LASER_FADE_MS = 650;  // Uniform whole-stroke fade-out duration
+
 export class InkEngine {
-  constructor({ stageFrameEl, cameraEl, modelStageEl, scratchpadEl, inkCanvasEl, inkDockEl, zoomPillEl, zoomLabelEl, resetZoomBtnEl, onToolChange }) {
+  constructor({ stageFrameEl, cameraEl, modelStageEl, scratchpadEl, inkCanvasEl, inkDockEl, zoomPillEl, zoomLabelEl, resetZoomBtnEl, onToolChange, onHistoryCommit, onUndoGesture, onEraserToggleGesture }) {
     this.stageFrameEl = stageFrameEl;
     this.cameraEl = cameraEl || stageFrameEl;
     this.modelStageEl = modelStageEl;
@@ -21,11 +24,16 @@ export class InkEngine {
     this.zoomLabelEl = zoomLabelEl;
     this.resetZoomBtnEl = resetZoomBtnEl;
     this.onToolChange = onToolChange || (() => {});
+    this.onHistoryCommit = onHistoryCommit || (() => {});
+    this.onUndoGesture = onUndoGesture || (() => this.undo());
+    this.onEraserToggleGesture = onEraserToggleGesture || (() => {});
 
     this.tool = 'interact'; // 'interact' | 'pen' | 'highlighter' | 'eraser' | 'laser'
+    this.lastNonEraserTool = 'pen'; // Remembered for Notability-style Eraser ↔ Pen toggle
     this.color = getPalette().inkDefault;
     this.penSize = 3.8;
     this.fingerDraw = false; // On iPad: false = Apple Pencil writes & 2-finger zooms+pans
+    this.zoomPillEnabled = true;
 
     // Optional infinite-world viewport adapter (e.g. Desmos-style graphing models)
     this.viewportAdapter = null;
@@ -35,18 +43,26 @@ export class InkEngine {
     this.touchPoints = new Map();
     this.pinchPrev = null;
 
+    // Multi-finger gesture recognizer (2-finger double-tap = Undo, 3-finger tap = Toggle Eraser)
+    this.multiTouch = null;
+    this.lastTwoFingerTapTs = 0;
+
     this.strokes = [];
-    this.redoStack = [];
+    this.undoOps = [];
+    this.redoOps = [];
     this.activeStroke = null;
+    this.activeEraseBatch = null;
     this.activePointerId = null;
     this.isPenOverride = false; // true when Apple Pencil writes during 'interact' mode
+    this.penOverrideTool = 'pen';
     this.strokeStartTs = 0;
 
     // RAF coalescing for full redraws (highlighter, eraser, pan/zoom)
     this.redrawScheduled = false;
 
-    // Laser pointer ephemeral trail
-    this.laserPoints = [];
+    // Laser pointer whole-stroke trails (uniform hold + fade-out together)
+    this.laserStrokes = [];
+    this.activeLaserStroke = null;
     this.laserRaf = null;
 
     this.width = 0;
@@ -108,20 +124,38 @@ export class InkEngine {
     this.stageFrameEl.addEventListener('touchstart', blockSafariTouchDelay, { passive: false, capture: true });
     this.stageFrameEl.addEventListener('touchmove', blockSafariTouchDelay, { passive: false, capture: true });
 
-    // Capture-phase: (1) Two-finger pinch-zoom & pan, (2) Apple Pencil instant draw in any mode
+    // Capture-phase: (1) Multi-finger pinch/pan & Notability tap gestures, (2) Apple Pencil instant draw / barrel toggle
     this.stageFrameEl.addEventListener('pointerdown', (e) => {
       if (e.target.closest('.ink-dock') || e.target.closest('.viewport-zoom-pill') || e.target.closest('.scratchpad-header')) return;
 
       if (e.pointerType === 'touch') {
-        this.touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const pt = { x: e.clientX, y: e.clientY };
+        this.touchPoints.set(e.pointerId, pt);
+
+        if (!this.multiTouch) {
+          this.multiTouch = {
+            startTs: performance.now(),
+            maxFingers: 1,
+            moved: false,
+            starts: new Map([[e.pointerId, pt]]),
+          };
+        } else {
+          this.multiTouch.starts.set(e.pointerId, pt);
+          this.multiTouch.maxFingers = Math.max(this.multiTouch.maxFingers, this.touchPoints.size);
+        }
+
         if (this.touchPoints.size >= 2) {
           this.stageFrameEl.dataset.pinching = '1';
-          // Cancel accidental touch stroke started just before second finger landed
-          if (this.activeStroke && !this.activeStroke.isPen && (performance.now() - this.strokeStartTs < 240)) {
+          // Cancel accidental single-finger stroke started just before second finger landed
+          if (this.activeStroke && !this.activeStroke.isPen && (performance.now() - this.strokeStartTs < 260)) {
             if (this.strokes[this.strokes.length - 1] === this.activeStroke) {
               this.strokes.pop();
             }
-            this.finishDrawing();
+            if (this.undoOps[this.undoOps.length - 1]?.stroke === this.activeStroke) {
+              this.undoOps.pop();
+            }
+            this.activeStroke = null;
+            this.activePointerId = null;
             this.scheduleRedraw();
           }
           this.pinchPrev = this.computePinchMetrics();
@@ -131,15 +165,33 @@ export class InkEngine {
         }
       }
 
-      // Apple Pencil: always start drawing immediately in capture phase (zero bubbling/hit-test delay!)
+      // Apple Pencil / Stylus: instant draw in capture phase + barrel/eraser hardware button hooks
       if (e.pointerType === 'pen') {
-        const effectiveTool = this.tool === 'interact' ? 'pen' : this.tool;
-        this.isPenOverride = this.tool === 'interact';
+        // Stylus secondary barrel button (button === 2) -> toggle Eraser ↔ Previous Tool
+        if (e.button === 2) {
+          e.preventDefault();
+          e.stopPropagation();
+          const next = this.toggleEraser();
+          this.onEraserToggleGesture(next);
+          return;
+        }
+        // Stylus eraser end (button === 5 or buttons & 32) -> temporary eraser stroke
+        const isHardwareEraser = e.button === 5 || (e.buttons & 32) !== 0;
+        const effectiveTool = isHardwareEraser ? 'eraser' : (this.tool === 'interact' ? 'pen' : this.tool);
+        this.isPenOverride = isHardwareEraser || this.tool === 'interact';
+        this.penOverrideTool = effectiveTool;
         e.preventDefault();
         e.stopPropagation();
         this.startDrawing(e, effectiveTool);
       }
     }, { capture: true });
+
+    // Suppress context menu on stylus barrel button click inside stage
+    this.stageFrameEl.addEventListener('contextmenu', (e) => {
+      if (e.pointerType === 'pen' || this.tool !== 'interact') {
+        e.preventDefault();
+      }
+    });
 
     // Standard drawing on ink-canvas for mouse & optional finger draw when a drawing tool is active
     this.canvas.addEventListener('pointerdown', (e) => {
@@ -180,10 +232,20 @@ export class InkEngine {
     window.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch' && this.touchPoints.has(e.pointerId)) {
         this.touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        // Track finger travel so quick 2-finger/3-finger taps are cleanly distinguished from pinch/pan
+        if (this.multiTouch && !this.multiTouch.moved) {
+          const st = this.multiTouch.starts.get(e.pointerId);
+          if (st && Math.hypot(e.clientX - st.x, e.clientY - st.y) > 16) {
+            this.multiTouch.moved = true;
+          }
+        }
+
         if (this.touchPoints.size >= 2) {
           e.preventDefault();
           const cur = this.computePinchMetrics();
-          if (this.pinchPrev && this.pinchPrev.dist > 8 && cur.dist > 8) {
+          // Only pan/zoom once fingers actually move past tap threshold (prevents jitter during 2-finger double-tap!)
+          if (this.multiTouch?.moved && this.pinchPrev && this.pinchPrev.dist > 8 && cur.dist > 8) {
             const factor = cur.dist / this.pinchPrev.dist;
             if (this.viewportAdapter) {
               const stageRect = this.modelStageEl.getBoundingClientRect();
@@ -233,6 +295,26 @@ export class InkEngine {
         }
         if (this.touchPoints.size === 0) {
           delete this.stageFrameEl.dataset.pinching;
+          const g = this.multiTouch;
+          this.multiTouch = null;
+          if (g && !g.moved && e.type === 'pointerup') {
+            const now = performance.now();
+            const dur = now - g.startTs;
+            if (g.maxFingers === 2 && dur < 340) {
+              // Two-finger double-tap => Undo (Notability style!)
+              if (now - this.lastTwoFingerTapTs < 480) {
+                this.lastTwoFingerTapTs = 0;
+                this.onUndoGesture();
+              } else {
+                this.lastTwoFingerTapTs = now;
+              }
+            } else if (g.maxFingers === 3 && dur < 360) {
+              // Three-finger tap => Quick toggle Eraser ↔ Previous Tool
+              this.lastTwoFingerTapTs = 0;
+              const next = this.toggleEraser();
+              this.onEraserToggleGesture(next);
+            }
+          }
         }
       }
       if (this.activePointerId !== e.pointerId) return;
@@ -313,6 +395,11 @@ export class InkEngine {
     this.applyViewportTransform();
   }
 
+  setZoomPillEnabled(enabled) {
+    this.zoomPillEnabled = !!enabled;
+    this.updateZoomPill();
+  }
+
   updateZoomPill() {
     const pct = this.viewportAdapter
       ? this.viewportAdapter.getZoomPercent()
@@ -321,7 +408,7 @@ export class InkEngine {
       this.zoomLabelEl.textContent = `${pct}%`;
     }
     if (this.zoomPillEl) {
-      this.zoomPillEl.classList.toggle('hidden', !this.isViewportTransformed());
+      this.zoomPillEl.classList.toggle('hidden', !this.zoomPillEnabled || !this.isViewportTransformed());
     }
   }
 
@@ -361,6 +448,9 @@ export class InkEngine {
   }
 
   setTool(tool) {
+    if (tool !== 'eraser') {
+      this.lastNonEraserTool = tool;
+    }
     this.tool = tool;
     const isDrawingTool = tool !== 'interact';
     this.canvas.classList.toggle('drawing-active', isDrawingTool);
@@ -376,6 +466,19 @@ export class InkEngine {
     }
     this.buildColorSwatches();
     this.onToolChange(tool);
+  }
+
+  toggleEraser() {
+    if (this.tool === 'eraser') {
+      const restore = this.lastNonEraserTool && this.lastNonEraserTool !== 'eraser'
+        ? this.lastNonEraserTool
+        : 'pen';
+      this.setTool(restore);
+    } else {
+      this.lastNonEraserTool = this.tool === 'interact' ? 'pen' : this.tool;
+      this.setTool('eraser');
+    }
+    return this.tool;
   }
 
   setPenSize(size) {
@@ -501,12 +604,19 @@ export class InkEngine {
     const pressure = e.pointerType === 'pen' ? Math.max(0.15, e.pressure || 0.5) : 0.65;
 
     if (effectiveTool === 'laser') {
-      this.laserPoints.push({ x: local.x, y: local.y, ts: performance.now() });
+      const ls = {
+        points: [{ x: local.x, y: local.y }],
+        active: true,
+        endTs: null,
+      };
+      this.laserStrokes.push(ls);
+      this.activeLaserStroke = ls;
       this.startLaserLoop();
       return;
     }
 
     if (effectiveTool === 'eraser') {
+      this.activeEraseBatch = [];
       this.eraseAt(local.x, local.y);
       return;
     }
@@ -524,7 +634,9 @@ export class InkEngine {
       _lastLocal: { x: local.x, y: local.y, p: pressure },
     };
     this.strokes.push(this.activeStroke);
-    this.redoStack = [];
+    this.undoOps.push({ type: 'add', stroke: this.activeStroke });
+    this.redoOps = [];
+    this.onHistoryCommit('ink');
 
     if (effectiveTool === 'pen') {
       // O(1) instant dot on canvas — zero full-canvas clear/redraw lag!
@@ -544,13 +656,17 @@ export class InkEngine {
 
   continueDrawing(e) {
     const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
-    const effectiveTool = this.isPenOverride ? 'pen' : this.tool;
+    const effectiveTool = this.isPenOverride ? this.penOverrideTool : this.tool;
 
     if (effectiveTool === 'laser') {
-      const now = performance.now();
+      const ls = this.activeLaserStroke;
+      if (!ls) return;
       for (const ev of events) {
         const local = this.clientToLocal(ev.clientX, ev.clientY);
-        this.laserPoints.push({ x: local.x, y: local.y, ts: now });
+        const last = ls.points[ls.points.length - 1];
+        if (!last || Math.hypot(local.x - last.x, local.y - last.y) >= 1.5) {
+          ls.points.push({ x: local.x, y: local.y });
+        }
       }
       this.startLaserLoop();
       return;
@@ -617,6 +733,18 @@ export class InkEngine {
     if (this.activeStroke) {
       delete this.activeStroke._lastLocal;
     }
+    if (this.activeLaserStroke) {
+      this.activeLaserStroke.active = false;
+      this.activeLaserStroke.endTs = performance.now();
+      this.activeLaserStroke = null;
+      this.startLaserLoop();
+    }
+    if (this.activeEraseBatch && this.activeEraseBatch.length > 0) {
+      this.undoOps.push({ type: 'erase', items: this.activeEraseBatch });
+      this.redoOps = [];
+      this.onHistoryCommit('ink');
+    }
+    this.activeEraseBatch = null;
     this.activeStroke = null;
     this.activePointerId = null;
     this.isPenOverride = false;
@@ -627,7 +755,8 @@ export class InkEngine {
     let changed = false;
     const kept = [];
 
-    for (const stroke of this.strokes) {
+    for (let sIdx = 0; sIdx < this.strokes.length; sIdx++) {
+      const stroke = this.strokes[sIdx];
       if (stroke.anchor === 'scratchpad' && this.scratchpadEl.classList.contains('hidden')) {
         kept.push(stroke);
         continue;
@@ -642,7 +771,9 @@ export class InkEngine {
         }
       }
       if (hit) {
-        this.redoStack.push(stroke);
+        if (this.activeEraseBatch) {
+          this.activeEraseBatch.push({ stroke, index: sIdx });
+        }
         changed = true;
       } else {
         kept.push(stroke);
@@ -657,11 +788,12 @@ export class InkEngine {
 
   startLaserLoop() {
     if (this.laserRaf) return;
+    const totalLife = LASER_HOLD_MS + LASER_FADE_MS;
     const step = () => {
       const now = performance.now();
-      this.laserPoints = this.laserPoints.filter((pt) => now - pt.ts < 750);
+      this.laserStrokes = this.laserStrokes.filter((ls) => ls.active || (ls.endTs !== null && now - ls.endTs < totalLife));
       this.redraw();
-      if (this.laserPoints.length > 0) {
+      if (this.laserStrokes.length > 0) {
         this.laserRaf = requestAnimationFrame(step);
       } else {
         this.laserRaf = null;
@@ -698,31 +830,80 @@ export class InkEngine {
       if (stroke.tool !== 'highlighter') this.drawStroke(ctx, stroke);
     }
 
-    // Render laser trail
-    if (this.laserPoints.length > 0) {
+    // Render laser pointer strokes: stay full-bright during hold, then fade out UNIFORMLY as a whole stroke!
+    if (this.laserStrokes.length > 0) {
       const now = performance.now();
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      for (let i = 1; i < this.laserPoints.length; i++) {
-        const p0 = this.laserPoints[i - 1];
-        const p1 = this.laserPoints[i];
-        const age = (now - p1.ts) / 750;
-        const alpha = Math.max(0, 1 - age);
-        ctx.strokeStyle = `rgba(255, 45, 45, ${alpha * 0.85})`;
-        ctx.lineWidth = 6 * alpha + 1.5;
-        ctx.beginPath();
-        ctx.moveTo(p0.x, p0.y);
-        ctx.lineTo(p1.x, p1.y);
+
+      for (const ls of this.laserStrokes) {
+        const pts = ls.points;
+        if (!pts || pts.length === 0) continue;
+
+        let alpha = 1;
+        if (!ls.active && ls.endTs !== null) {
+          const elapsed = now - ls.endTs;
+          if (elapsed > LASER_HOLD_MS) {
+            alpha = Math.max(0, 1 - (elapsed - LASER_HOLD_MS) / LASER_FADE_MS);
+          }
+        }
+        if (alpha <= 0.005) continue;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const buildPath = () => {
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          if (pts.length === 1) {
+            ctx.lineTo(pts[0].x + 0.1, pts[0].y + 0.1);
+          } else {
+            for (let i = 1; i < pts.length; i++) {
+              const prev = pts[i - 1];
+              const cur = pts[i];
+              const mx = (prev.x + cur.x) * 0.5;
+              const my = (prev.y + cur.y) * 0.5;
+              ctx.quadraticCurveTo(prev.x, prev.y, mx, my);
+            }
+            const last = pts[pts.length - 1];
+            ctx.lineTo(last.x, last.y);
+          }
+        };
+
+        // Soft glowing crimson outer halo
+        ctx.strokeStyle = 'rgba(255, 45, 45, 0.34)';
+        ctx.lineWidth = 10;
+        buildPath();
         ctx.stroke();
+
+        // Crisp bright laser core
+        ctx.strokeStyle = '#FF2D2D';
+        ctx.lineWidth = 4.2;
+        ctx.shadowColor = '#FF2D2D';
+        ctx.shadowBlur = 10;
+        buildPath();
+        ctx.stroke();
+
+        // Subtle inner hot-white center for authentic laser beam look
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(255, 230, 230, 0.72)';
+        ctx.lineWidth = 1.5;
+        buildPath();
+        ctx.stroke();
+
+        // Glowing tip dot while actively pointing
+        if (ls.active) {
+          const head = pts[pts.length - 1];
+          ctx.fillStyle = '#FF2D2D';
+          ctx.shadowColor = '#FF2D2D';
+          ctx.shadowBlur = 14;
+          ctx.beginPath();
+          ctx.arc(head.x, head.y, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       }
-      const head = this.laserPoints[this.laserPoints.length - 1];
-      ctx.fillStyle = '#FF2D2D';
-      ctx.shadowColor = '#FF2D2D';
-      ctx.shadowBlur = 14;
-      ctx.beginPath();
-      ctx.arc(head.x, head.y, 5.5, 0, Math.PI * 2);
-      ctx.fill();
       ctx.restore();
     }
   }
@@ -811,23 +992,49 @@ export class InkEngine {
   }
 
   undo() {
-    if (this.strokes.length === 0) return false;
-    this.redoStack.push(this.strokes.pop());
+    if (this.undoOps.length === 0) return false;
+    const op = this.undoOps.pop();
+    if (op.type === 'add') {
+      const idx = this.strokes.lastIndexOf(op.stroke);
+      if (idx >= 0) this.strokes.splice(idx, 1);
+    } else if (op.type === 'erase') {
+      // Re-insert erased strokes in original index order
+      const sorted = [...op.items].sort((a, b) => a.index - b.index);
+      for (const item of sorted) {
+        const pos = Math.min(item.index, this.strokes.length);
+        this.strokes.splice(pos, 0, item.stroke);
+      }
+    } else if (op.type === 'clear') {
+      this.strokes = [...op.strokes];
+    }
+    this.redoOps.push(op);
     this.redraw();
     return true;
   }
 
   redo() {
-    if (this.redoStack.length === 0) return false;
-    this.strokes.push(this.redoStack.pop());
+    if (this.redoOps.length === 0) return false;
+    const op = this.redoOps.pop();
+    if (op.type === 'add') {
+      this.strokes.push(op.stroke);
+    } else if (op.type === 'erase') {
+      const toRemove = new Set(op.items.map((x) => x.stroke));
+      this.strokes = this.strokes.filter((s) => !toRemove.has(s));
+    } else if (op.type === 'clear') {
+      this.strokes = [];
+    }
+    this.undoOps.push(op);
     this.redraw();
     return true;
   }
 
   clear() {
     if (this.strokes.length === 0) return false;
-    this.redoStack.push(...this.strokes);
+    const prev = [...this.strokes];
     this.strokes = [];
+    this.undoOps.push({ type: 'clear', strokes: prev });
+    this.redoOps = [];
+    this.onHistoryCommit('ink');
     this.redraw();
     return true;
   }
@@ -838,7 +1045,8 @@ export class InkEngine {
 
   setStrokes(strokes) {
     this.strokes = Array.isArray(strokes) ? JSON.parse(JSON.stringify(strokes)) : [];
-    this.redoStack = [];
+    this.undoOps = [];
+    this.redoOps = [];
     this.redraw();
   }
 

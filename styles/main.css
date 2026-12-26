@@ -1851,3 +1851,171 @@ body.clean-stage .stage-frame {
   color: var(--warning);
   font-weight: 800;
 }
+
+
+/* ============================================================
+   Recording Frame Preview Mode & Display Overlay Toggles
+   ============================================================ */
+
+.action-btn.preview-btn.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+.stage-viewport.rec-preview-active {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--bg-subtle) 86%, #000 14%),
+    color-mix(in srgb, var(--bg-subtle) 86%, #000 14%) 10px,
+    color-mix(in srgb, var(--bg-subtle) 94%, #000 6%) 10px,
+    color-mix(in srgb, var(--bg-subtle) 94%, #000 6%) 20px
+  );
+  border-radius: 18px;
+  padding: 46px 14px 14px;
+}
+
+.stage-frame.rec-preview-active {
+  border: 2px dashed var(--danger);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 15%, transparent), var(--shadow-md);
+}
+
+.stage-viewport.rec-preview-active .stage-frame[data-aspect="16:9"] {
+  width: min(100%, calc((100dvh - 150px) * 16 / 9));
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: 100%;
+}
+
+.stage-viewport.rec-preview-active .stage-frame[data-aspect="9:16"] {
+  height: 100%;
+  width: auto;
+  aspect-ratio: 9 / 16;
+  max-width: 100%;
+}
+
+.rec-preview-bar {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(8px);
+  white-space: nowrap;
+}
+
+.rec-preview-badge {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--danger);
+  padding: 0 4px;
+}
+
+.rec-aspect-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.rec-aspect-chip:hover {
+  border-color: var(--primary);
+  color: var(--text);
+}
+
+.rec-aspect-chip.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+.rec-aspect-chip.exit {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  color: var(--danger);
+}
+
+.rec-aspect-chip.exit:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* Compact Display & Coordinate Toggle Stack */
+.display-toggle-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.display-subhead {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.display-toggle-group .toggle-switch-row {
+  padding: 5px 9px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+.display-toggle-group .toggle-switch-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+}
+
+/* Multi-parameter inline preset editor grid */
+.bubble-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.bubble-editor-grid .be-field {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bubble-editor-grid .be-field label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  width: 24px;
+  flex-shrink: 0;
+}
+
+.bubble-editor-grid .be-field input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.custom-bubble.active {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 20%, var(--bg));
+}
