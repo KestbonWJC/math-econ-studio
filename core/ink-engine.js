@@ -11,6 +11,214 @@ import { getPalette, t, UI_STRINGS } from './theme-i18n.js';
 const LASER_HOLD_MS = 1800; // Full-opacity hold time after releasing laser stroke
 const LASER_FADE_MS = 650;  // Uniform whole-stroke fade-out duration
 
+function penWidthFactor(pressure) {
+  const p = Math.max(0.05, Math.min(1, Number.isFinite(pressure) ? pressure : 0.55));
+  return 0.72 + Math.pow(p, 0.75) * 0.48;
+}
+
+function computeCrispDpr() {
+  const raw = window.devicePixelRatio || 2;
+  // Use 2x supersampling on 1x monitors, and exact native DPR (2x iPad / 3x Pro) on Retina displays
+  return raw <= 1 ? 2 : Math.min(raw, 3);
+}
+
+/**
+ * Corner-preserving 1-pass Laplacian smoothing on recorded stroke points.
+ * Smooths subtle hand tremor and quantization noise while keeping crisp corners (e.g. 7, Z, √, 折).
+ */
+function smoothRecordedPoints(points) {
+  const n = points.length;
+  if (n < 3) return points;
+  const isWorld = points[0].wx !== undefined;
+  const xKey = isWorld ? 'wx' : 'nx';
+  const yKey = isWorld ? 'wy' : 'ny';
+
+  const out = points.map((pt) => ({ ...pt }));
+  for (let i = 1; i < n - 1; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const c = points[i + 1];
+    const v1x = b[xKey] - a[xKey];
+    const v1y = b[yKey] - a[yKey];
+    const v2x = c[xKey] - b[xKey];
+    const v2y = c[yKey] - b[yKey];
+    const l1 = Math.hypot(v1x, v1y);
+    const l2 = Math.hypot(v2x, v2y);
+
+    let keepWeight = 0.56;
+    if (l1 > 1e-9 && l2 > 1e-9) {
+      const cosAng = (v1x * v2x + v1y * v2y) / (l1 * l2);
+      // Preserve intentional sharp corners (angle > ~65 deg turn)
+      if (cosAng < 0.42) keepWeight = 0.9;
+      else if (cosAng < 0.75) keepWeight = 0.72;
+    }
+    const sideW = (1 - keepWeight) * 0.5;
+    out[i][xKey] = a[xKey] * sideW + b[xKey] * keepWeight + c[xKey] * sideW;
+    out[i][yKey] = a[yKey] * sideW + b[yKey] * keepWeight + c[yKey] * sideW;
+    if (b.p !== undefined) {
+      out[i].p = (a.p ?? b.p) * 0.25 + b.p * 0.5 + (c.p ?? b.p) * 0.25;
+    }
+  }
+  return out;
+}
+
+/**
+ * Renders a pressure-sensitive Apple Pencil stroke as ONE unified, silky-smooth filled
+ * variable-width Bezier ribbon (zero polygonal jaggies, zero beaded segment overlaps).
+ */
+function drawSmoothVariableRibbon(ctx, localPts, baseSize) {
+  const n = localPts.length;
+  if (n === 0) return;
+  const radiusOf = (p) => Math.max(0.65, 0.5 * baseSize * penWidthFactor(p));
+
+  if (n === 1) {
+    ctx.beginPath();
+    ctx.arc(localPts[0].x, localPts[0].y, radiusOf(localPts[0].p), 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+
+  // 1. Subdivide quadratic midpoint Bezier spline into smooth ~2px centerline samples
+  const samples = [{ x: localPts[0].x, y: localPts[0].y, r: radiusOf(localPts[0].p) }];
+  const pushSample = (x, y, r, force = false) => {
+    const prev = samples[samples.length - 1];
+    const dist = Math.hypot(x - prev.x, y - prev.y);
+    if (force || dist >= 0.45) {
+      if (dist < 0.05 && samples.length > 1) return;
+      samples.push({ x, y, r });
+    }
+  };
+
+  if (n === 2) {
+    const p0 = localPts[0];
+    const p1 = localPts[1];
+    const r0 = radiusOf(p0.p);
+    const r1 = radiusOf(p1.p);
+    const len = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+    const steps = Math.max(1, Math.min(12, Math.ceil(len / 2.0)));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      pushSample(p0.x + (p1.x - p0.x) * t, p0.y + (p1.y - p0.y) * t, r0 + (r1 - r0) * t, s === steps);
+    }
+  } else {
+    let prevMid = { x: localPts[0].x, y: localPts[0].y, r: radiusOf(localPts[0].p) };
+    for (let i = 1; i < n; i++) {
+      const ctrl = localPts[i];
+      const ctrlR = radiusOf(ctrl.p);
+      const isLast = i === n - 1;
+      const nextMid = isLast
+        ? { x: ctrl.x, y: ctrl.y, r: ctrlR }
+        : {
+            x: (ctrl.x + localPts[i + 1].x) * 0.5,
+            y: (ctrl.y + localPts[i + 1].y) * 0.5,
+            r: (ctrlR + radiusOf(localPts[i + 1].p)) * 0.5,
+          };
+      const approxLen =
+        Math.hypot(ctrl.x - prevMid.x, ctrl.y - prevMid.y) +
+        Math.hypot(nextMid.x - ctrl.x, nextMid.y - ctrl.y);
+      const steps = Math.max(1, Math.min(14, Math.ceil(approxLen / 2.0)));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const omt = 1 - t;
+        const qx = omt * omt * prevMid.x + 2 * omt * t * ctrl.x + t * t * nextMid.x;
+        const qy = omt * omt * prevMid.y + 2 * omt * t * ctrl.y + t * t * nextMid.y;
+        const qr = omt * omt * prevMid.r + 2 * omt * t * ctrlR + t * t * nextMid.r;
+        pushSample(qx, qy, qr, isLast && s === steps);
+      }
+      prevMid = nextMid;
+    }
+  }
+
+  const m = samples.length;
+  if (m < 2) {
+    ctx.beginPath();
+    ctx.arc(samples[0].x, samples[0].y, samples[0].r, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+
+  // 2. Compute smooth unit normals and left/right ribbon outlines
+  const leftPts = new Array(m);
+  const rightPts = new Array(m);
+  const joints = [];
+
+  for (let i = 0; i < m; i++) {
+    const s = samples[i];
+    let tx = 1;
+    let ty = 0;
+    if (i === 0) {
+      const dx = samples[1].x - s.x;
+      const dy = samples[1].y - s.y;
+      const d = Math.hypot(dx, dy) || 1;
+      tx = dx / d;
+      ty = dy / d;
+    } else if (i === m - 1) {
+      const dx = s.x - samples[i - 1].x;
+      const dy = s.y - samples[i - 1].y;
+      const d = Math.hypot(dx, dy) || 1;
+      tx = dx / d;
+      ty = dy / d;
+    } else {
+      const dx1 = s.x - samples[i - 1].x;
+      const dy1 = s.y - samples[i - 1].y;
+      const d1 = Math.hypot(dx1, dy1) || 1;
+      const t1x = dx1 / d1;
+      const t1y = dy1 / d1;
+
+      const dx2 = samples[i + 1].x - s.x;
+      const dy2 = samples[i + 1].y - s.y;
+      const d2 = Math.hypot(dx2, dy2) || 1;
+      const t2x = dx2 / d2;
+      const t2y = dy2 / d2;
+
+      const dot = t1x * t2x + t1y * t2y;
+      if (dot < -0.25) {
+        joints.push(s);
+        tx = t2x;
+        ty = t2y;
+      } else {
+        const sx = t1x + t2x;
+        const sy = t1y + t2y;
+        const sl = Math.hypot(sx, sy);
+        if (sl > 1e-6) {
+          tx = sx / sl;
+          ty = sy / sl;
+        } else {
+          tx = t2x;
+          ty = t2y;
+        }
+      }
+    }
+
+    const nx = -ty;
+    const ny = tx;
+    leftPts[i] = { x: s.x + nx * s.r, y: s.y + ny * s.r };
+    rightPts[i] = { x: s.x - nx * s.r, y: s.y - ny * s.r };
+  }
+
+  // 3. Fill unified closed outline with semicircular start & end caps
+  const startAng = Math.atan2(leftPts[0].y - samples[0].y, leftPts[0].x - samples[0].x);
+  const endAng = Math.atan2(leftPts[m - 1].y - samples[m - 1].y, leftPts[m - 1].x - samples[m - 1].x);
+
+  ctx.beginPath();
+  ctx.arc(samples[0].x, samples[0].y, samples[0].r, startAng + Math.PI, startAng, true);
+  for (let i = 1; i < m; i++) {
+    ctx.lineTo(leftPts[i].x, leftPts[i].y);
+  }
+  ctx.arc(samples[m - 1].x, samples[m - 1].y, samples[m - 1].r, endAng, endAng + Math.PI, true);
+  for (let i = m - 2; i >= 0; i--) {
+    ctx.lineTo(rightPts[i].x, rightPts[i].y);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  for (const j of joints) {
+    ctx.beginPath();
+    ctx.arc(j.x, j.y, j.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 export class InkEngine {
   constructor({ stageFrameEl, cameraEl, modelStageEl, scratchpadEl, inkCanvasEl, inkDockEl, zoomPillEl, zoomLabelEl, resetZoomBtnEl, onToolChange, onHistoryCommit, onUndoGesture, onEraserToggleGesture }) {
     this.stageFrameEl = stageFrameEl;
@@ -18,7 +226,7 @@ export class InkEngine {
     this.modelStageEl = modelStageEl;
     this.scratchpadEl = scratchpadEl;
     this.canvas = inkCanvasEl;
-    this.ctx = inkCanvasEl.getContext('2d', { desynchronized: true }) || inkCanvasEl.getContext('2d');
+    this.ctx = inkCanvasEl.getContext('2d');
     this.inkDockEl = inkDockEl;
     this.zoomPillEl = zoomPillEl;
     this.zoomLabelEl = zoomLabelEl;
@@ -67,7 +275,7 @@ export class InkEngine {
 
     this.width = 0;
     this.height = 0;
-    this.dpr = Math.min(window.devicePixelRatio || 2, 2.5);
+    this.dpr = computeCrispDpr();
 
     this.bindEvents();
     this.buildColorSwatches();
@@ -79,7 +287,7 @@ export class InkEngine {
     this.viewportAdapter = adapter || null;
     this.view = { x: 0, y: 0, scale: 1 };
     if (this.cameraEl && this.cameraEl !== this.stageFrameEl) {
-      this.cameraEl.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
+      this.cameraEl.style.transform = '';
     }
     this.updateZoomPill();
     this.scheduleRedraw();
@@ -414,7 +622,11 @@ export class InkEngine {
 
   applyViewportTransform() {
     if (!this.viewportAdapter && this.cameraEl && this.cameraEl !== this.stageFrameEl) {
-      this.cameraEl.style.transform = `translate3d(${this.view.x}px, ${this.view.y}px, 0) scale(${this.view.scale})`;
+      if (this.isViewportTransformed()) {
+        this.cameraEl.style.transform = `translate3d(${this.view.x}px, ${this.view.y}px, 0) scale(${this.view.scale})`;
+      } else {
+        this.cameraEl.style.transform = '';
+      }
     }
     this.updateZoomPill();
   }
@@ -505,15 +717,18 @@ export class InkEngine {
   }
 
   resize() {
-    const w = this.stageFrameEl.clientWidth;
-    const h = this.stageFrameEl.clientHeight;
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.round(rect.width || this.stageFrameEl.clientWidth);
+    const h = Math.round(rect.height || this.stageFrameEl.clientHeight);
     if (!w || !h) return;
     this.width = w;
     this.height = h;
-    this.dpr = Math.min(window.devicePixelRatio || 2, 2.5);
+    this.dpr = computeCrispDpr();
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.imageSmoothingQuality = 'high';
     if (!this.viewportAdapter) {
       this.clampViewport();
       this.applyViewportTransform();
@@ -541,11 +756,13 @@ export class InkEngine {
   }
 
   clientToLocal(clientX, clientY) {
+    const canvasRect = this.canvas.getBoundingClientRect();
     if (this.viewportAdapter) {
-      const frameRect = this.stageFrameEl.getBoundingClientRect();
+      const sx = canvasRect.width ? (this.width / canvasRect.width) : 1;
+      const sy = canvasRect.height ? (this.height / canvasRect.height) : 1;
       return {
-        x: clientX - frameRect.left,
-        y: clientY - frameRect.top,
+        x: (clientX - canvasRect.left) * sx,
+        y: (clientY - canvasRect.top) * sy,
       };
     }
     const camRect = this.cameraEl.getBoundingClientRect();
@@ -631,7 +848,10 @@ export class InkEngine {
       isPen: e.pointerType === 'pen',
       anchor,
       points: [pt],
-      _lastLocal: { x: local.x, y: local.y, p: pressure },
+      _smooth: { x: local.x, y: local.y, p: pressure },
+      _rawLast: { x: local.x, y: local.y, p: pressure },
+      _lastAccepted: { x: local.x, y: local.y, p: pressure },
+      _lastMid: { x: local.x, y: local.y, p: pressure },
     };
     this.strokes.push(this.activeStroke);
     this.undoOps.push({ type: 'add', stroke: this.activeStroke });
@@ -641,12 +861,12 @@ export class InkEngine {
     if (effectiveTool === 'pen') {
       // O(1) instant dot on canvas — zero full-canvas clear/redraw lag!
       const ctx = this.ctx;
-      const r = (this.activeStroke.size * (this.activeStroke.isPen ? 0.5 + pressure * 0.85 : 1)) / 2;
+      const r = (this.activeStroke.size * (this.activeStroke.isPen ? penWidthFactor(pressure) : 1)) * 0.5;
       ctx.save();
       this.clipToStrokeAnchor(ctx, anchor);
       ctx.fillStyle = this.activeStroke.color;
       ctx.beginPath();
-      ctx.arc(local.x, local.y, Math.max(1, r), 0, Math.PI * 2);
+      ctx.arc(local.x, local.y, Math.max(0.75, r), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     } else {
@@ -664,8 +884,10 @@ export class InkEngine {
       for (const ev of events) {
         const local = this.clientToLocal(ev.clientX, ev.clientY);
         const last = ls.points[ls.points.length - 1];
-        if (!last || Math.hypot(local.x - last.x, local.y - last.y) >= 1.5) {
-          ls.points.push({ x: local.x, y: local.y });
+        if (!last || Math.hypot(local.x - last.x, local.y - last.y) >= 1.8) {
+          const sx = last ? last.x + (local.x - last.x) * 0.65 : local.x;
+          const sy = last ? last.y + (local.y - last.y) * 0.65 : local.y;
+          ls.points.push({ x: sx, y: sy });
         }
       }
       this.startLaserLoop();
@@ -696,30 +918,49 @@ export class InkEngine {
     }
 
     for (const ev of events) {
-      const local = this.clientToLocal(ev.clientX, ev.clientY);
-      const prev = stroke._lastLocal;
-      const dx = local.x - prev.x;
-      const dy = local.y - prev.y;
-      if (dx * dx + dy * dy < 1.2) continue;
+      const raw = this.clientToLocal(ev.clientX, ev.clientY);
+      const rawP = stroke.isPen ? Math.max(0.1, ev.pressure || e.pressure || 0.5) : 0.65;
+      stroke._rawLast = { x: raw.x, y: raw.y, p: rawP };
 
-      const pressure = stroke.isPen ? Math.max(0.15, ev.pressure || e.pressure || 0.5) : 0.65;
-      const pt = this.localToStrokePoint(stroke.anchor, local.x, local.y, pressure);
+      // Adaptive velocity-aware EMA smoothing: silky on slow small writing, responsive on fast strokes
+      const sm = stroke._smooth;
+      const moveDist = Math.hypot(raw.x - sm.x, raw.y - sm.y);
+      const posAlpha = moveDist > 10 ? 0.72 : (moveDist > 4 ? 0.56 : 0.42);
+      const pAlpha = 0.22;
+      sm.x += (raw.x - sm.x) * posAlpha;
+      sm.y += (raw.y - sm.y) * posAlpha;
+      sm.p += (rawP - sm.p) * pAlpha;
+
+      const prev = stroke._lastAccepted;
+      const dx = sm.x - prev.x;
+      const dy = sm.y - prev.y;
+      if (dx * dx + dy * dy < 3.24) continue; // ~1.8px minimum spacing prevents 1px stair-step jaggies
+
+      const cur = { x: sm.x, y: sm.y, p: sm.p };
+      const pt = this.localToStrokePoint(stroke.anchor, cur.x, cur.y, cur.p);
       stroke.points.push(pt);
 
       if (isPenTool) {
-        // O(1) incremental segment draw directly onto canvas!
-        const pAvg = (prev.p + pressure) * 0.5;
+        // O(1) incremental smooth quadratic midpoint Bezier segment!
+        const prevMid = stroke._lastMid;
+        const nextMid = {
+          x: (prev.x + cur.x) * 0.5,
+          y: (prev.y + cur.y) * 0.5,
+          p: (prev.p + cur.p) * 0.5,
+        };
+        const pAvg = (prevMid.p + prev.p + nextMid.p) / 3;
         ctx.lineWidth = stroke.isPen
-          ? Math.max(1, stroke.size * (0.45 + pAvg * 0.95))
+          ? Math.max(1.1, stroke.size * penWidthFactor(pAvg))
           : stroke.size;
         ctx.beginPath();
-        ctx.moveTo(prev.x, prev.y);
-        ctx.lineTo(local.x, local.y);
+        ctx.moveTo(prevMid.x, prevMid.y);
+        ctx.quadraticCurveTo(prev.x, prev.y, nextMid.x, nextMid.y);
         ctx.stroke();
+        stroke._lastMid = nextMid;
         drewIncrement = true;
       }
 
-      stroke._lastLocal = { x: local.x, y: local.y, p: pressure };
+      stroke._lastAccepted = cur;
     }
 
     if (isPenTool) {
@@ -730,8 +971,36 @@ export class InkEngine {
   }
 
   finishDrawing() {
+    let shouldRefinedRedraw = false;
     if (this.activeStroke) {
-      delete this.activeStroke._lastLocal;
+      const stroke = this.activeStroke;
+      // Append final endpoint smoothly so fast flicks & short dashes end right at the nib lift
+      if (stroke._smooth && stroke._lastAccepted) {
+        const endSrc = stroke._rawLast
+          ? {
+              x: stroke._smooth.x * 0.55 + stroke._rawLast.x * 0.45,
+              y: stroke._smooth.y * 0.55 + stroke._rawLast.y * 0.45,
+              p: stroke._smooth.p,
+            }
+          : stroke._smooth;
+        const tailDist = Math.hypot(
+          endSrc.x - stroke._lastAccepted.x,
+          endSrc.y - stroke._lastAccepted.y
+        );
+        if (tailDist >= 0.8) {
+          stroke.points.push(
+            this.localToStrokePoint(stroke.anchor, endSrc.x, endSrc.y, endSrc.p)
+          );
+        }
+      }
+      if (stroke.points.length >= 3) {
+        stroke.points = smoothRecordedPoints(stroke.points);
+      }
+      delete stroke._smooth;
+      delete stroke._rawLast;
+      delete stroke._lastAccepted;
+      delete stroke._lastMid;
+      shouldRefinedRedraw = stroke.tool === 'pen' || stroke.tool === 'highlighter';
     }
     if (this.activeLaserStroke) {
       this.activeLaserStroke.active = false;
@@ -748,6 +1017,11 @@ export class InkEngine {
     this.activeStroke = null;
     this.activePointerId = null;
     this.isPenOverride = false;
+
+    // Render finished stroke with full vector-grade Bezier ribbon / unified smooth spline!
+    if (shouldRefinedRedraw) {
+      this.scheduleRedraw();
+    }
   }
 
   eraseAt(x, y) {
@@ -953,39 +1227,36 @@ export class InkEngine {
 
     if (pts.length === 1) {
       const p0 = toXY(pts[0]);
-      const r = (stroke.size * (stroke.isPen ? 0.5 + p0.p * 0.85 : 1)) / 2;
+      const r = (stroke.size * (stroke.isPen ? penWidthFactor(p0.p) : 1)) * 0.5;
       ctx.beginPath();
-      ctx.arc(p0.x, p0.y, Math.max(1, r), 0, Math.PI * 2);
+      ctx.arc(p0.x, p0.y, Math.max(0.75, r), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       return;
     }
 
     if (stroke.isPen) {
-      for (let i = 1; i < pts.length; i++) {
-        const p0 = toXY(pts[i - 1]);
-        const p1 = toXY(pts[i]);
-        const pAvg = (p0.p + p1.p) * 0.5;
-        ctx.lineWidth = Math.max(1, stroke.size * (0.45 + pAvg * 0.95));
-        ctx.beginPath();
-        ctx.moveTo(p0.x, p0.y);
-        ctx.lineTo(p1.x, p1.y);
-        ctx.stroke();
-      }
+      const localPts = pts.map((pt) => toXY(pt));
+      drawSmoothVariableRibbon(ctx, localPts, stroke.size);
     } else {
       ctx.lineWidth = stroke.size;
       ctx.beginPath();
       const first = toXY(pts[0]);
       ctx.moveTo(first.x, first.y);
-      for (let i = 1; i < pts.length; i++) {
-        const prev = toXY(pts[i - 1]);
-        const cur = toXY(pts[i]);
-        const mx = (prev.x + cur.x) / 2;
-        const my = (prev.y + cur.y) / 2;
-        ctx.quadraticCurveTo(prev.x, prev.y, mx, my);
+      if (pts.length === 2) {
+        const second = toXY(pts[1]);
+        ctx.lineTo(second.x, second.y);
+      } else {
+        for (let i = 1; i < pts.length - 1; i++) {
+          const cur = toXY(pts[i]);
+          const next = toXY(pts[i + 1]);
+          const mx = (cur.x + next.x) * 0.5;
+          const my = (cur.y + next.y) * 0.5;
+          ctx.quadraticCurveTo(cur.x, cur.y, mx, my);
+        }
+        const last = toXY(pts[pts.length - 1]);
+        ctx.lineTo(last.x, last.y);
       }
-      const last = toXY(pts[pts.length - 1]);
-      ctx.lineTo(last.x, last.y);
       ctx.stroke();
     }
     ctx.restore();
@@ -1040,7 +1311,9 @@ export class InkEngine {
   }
 
   getStrokes() {
-    return JSON.parse(JSON.stringify(this.strokes.map(({ _lastLocal, ...rest }) => rest)));
+    return JSON.parse(JSON.stringify(
+      this.strokes.map(({ _lastLocal, _smooth, _rawLast, _lastAccepted, _lastMid, ...rest }) => rest)
+    ));
   }
 
   setStrokes(strokes) {
@@ -1141,8 +1414,10 @@ export class InkEngine {
       outCtx.setLineDash([]);
     }
 
-    // 3. Draw transparent ink canvas on top
+    // 3. Draw transparent ink canvas on top with high-quality resampling
     if (this.canvas.width > 0 && this.canvas.height > 0) {
+      outCtx.imageSmoothingEnabled = true;
+      outCtx.imageSmoothingQuality = 'high';
       outCtx.drawImage(this.canvas, 0, 0, drawW, drawH);
     }
 
