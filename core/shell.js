@@ -817,8 +817,11 @@ class StudioShell {
     const video = document.getElementById('preview-video');
     video.src = url;
     const mb = (payload.blob.size / (1024 * 1024)).toFixed(2);
+    const stdTag = payload.remuxed
+      ? (getLang() === 'en' ? ' · Standard Fast-Start MP4' : ' · 标准 Fast-Start MP4（QuickTime/剪映直导）')
+      : '';
     document.getElementById('preview-meta').textContent =
-      `${payload.width}×${payload.height} · ${payload.fps}fps · ${payload.durationSec.toFixed(1)}s · ${mb} MB · .${payload.ext.toUpperCase()}`;
+      `${payload.width}×${payload.height} · ${payload.fps}fps · ${payload.durationSec.toFixed(1)}s · ${mb} MB · .${payload.ext.toUpperCase()}${stdTag}`;
 
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     document.getElementById('preview-filename').value = `${payload.modelSlug}_${payload.width}x${payload.height}_${payload.fps}fps_${stamp}.${payload.ext}`;

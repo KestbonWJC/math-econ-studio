@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mathecon-studio-v8';
+const CACHE_NAME = 'mathecon-studio-v9';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const CORE_ASSETS = [
   './core/math-parser.js',
   './core/symbolic-algebra.js',
   './core/ink-engine.js',
+  './core/mp4-remuxer.js',
   './core/recorder-engine.js',
   './core/shell.js',
   './models/registry.js',

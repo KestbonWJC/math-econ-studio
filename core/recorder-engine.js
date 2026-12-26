@@ -7,6 +7,7 @@
 //  5) iPad Safari detection & clean-stage helper
 
 import { getPalette, getLang } from './theme-i18n.js';
+import { remuxFragmentedMp4Blob } from './mp4-remuxer.js';
 
 const RESOLUTION_MAP = {
   '720': { w: 1280, h: 720 },
@@ -222,9 +223,8 @@ export class RecorderEngine {
       await this.runCountdown(countdown);
     }
 
-    // Start frame compositor loop at exact target resolution
-    const renderFrame = () => {
-      if (!this.isRecording) return;
+    // Draw a single composited frame to the offscreen recording canvas
+    const drawOneFrame = () => {
       if (useRegion && this.videoEl && this.videoEl.readyState >= 2) {
         const vw = this.videoEl.videoWidth || width;
         const vh = this.videoEl.videoHeight || height;
@@ -236,6 +236,20 @@ export class RecorderEngine {
         compCtx.drawImage(this.videoEl, (width - dw) / 2, (height - dh) / 2, dw, dh);
       } else {
         this.inkEngine.renderStageComposite(compCtx, width, height);
+      }
+    };
+
+    // Paint initial frame synchronously BEFORE captureStream starts (prevents black frame 0 & timestamp jump)
+    drawOneFrame();
+
+    // Paced compositor loop matching target FPS (avoids 120Hz ProMotion over-rendering & frame-interval jitter)
+    const minFrameIntervalMs = (1000 / numFps) * 0.92;
+    let lastPaintTs = 0;
+    const renderFrame = (ts) => {
+      if (!this.isRecording) return;
+      if (!lastPaintTs || ts - lastPaintTs >= minFrameIntervalMs) {
+        lastPaintTs = ts;
+        drawOneFrame();
       }
       this.compositorRaf = requestAnimationFrame(renderFrame);
     };
@@ -268,18 +282,46 @@ export class RecorderEngine {
       modelSlug,
     };
 
-    this.mediaRecorder.onstop = () => {
-      const durationSec = Math.max(0.5, (Date.now() - this.startTime) / 1000);
-      const blob = new Blob(this.chunks, { type: recordMeta.mimeType });
+    this.mediaRecorder.onstop = async () => {
+      const wallDurationSec = Math.max(0.5, (Date.now() - this.startTime) / 1000);
+      const rawBlob = new Blob(this.chunks, { type: recordMeta.mimeType });
+      this.chunks = [];
       this.cleanupStreams();
+
+      let finalBlob = rawBlob;
+      let finalDurationSec = wallDurationSec;
+      let remuxed = false;
+      let fixedDurations = 0;
+
+      // Automatically remux browser fragmented MP4 (Safari/WebKit iso5/hlsf & Chrome fMP4)
+      // into a 100% standard Fast-Start MP4 with sanitized timestamps & full seek tables!
+      if (recordMeta.ext === 'mp4' || recordMeta.mimeType.includes('mp4')) {
+        const res = await remuxFragmentedMp4Blob(rawBlob);
+        finalBlob = res.blob;
+        remuxed = res.remuxed;
+        fixedDurations = res.fixedDurations;
+        if (res.durationSec && res.durationSec > 0.2) {
+          finalDurationSec = res.durationSec;
+        }
+        if (fixedDurations > 0) {
+          console.info(`[MathEcon Recorder] Auto-repaired ${fixedDurations} browser fMP4 timestamp(s) into standard Fast-Start MP4.`);
+        }
+      }
+
       this.onStateChange({ isRecording: false, elapsedSec: 0 });
-      this.onRecordingReady({ blob, durationSec, ...recordMeta });
+      this.onRecordingReady({
+        blob: finalBlob,
+        durationSec: finalDurationSec,
+        remuxed,
+        fixedDurations,
+        ...recordMeta,
+      });
     };
 
     this.isRecording = true;
     this.startTime = Date.now();
-    this.mediaRecorder.start(250);
-    renderFrame();
+    this.mediaRecorder.start(1000);
+    this.compositorRaf = requestAnimationFrame(renderFrame);
 
     this.onStateChange({ isRecording: true, elapsedSec: 0 });
     this.timerInterval = setInterval(() => {
