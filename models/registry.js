@@ -35,4 +35,20 @@ export const MODELS = [
     },
     loader: () => import('./braess-paradox/model.js'),
   },
+  {
+    id: 'diffusion-flow-matching',
+    icon: '🎨',
+    subject: 'aigc',
+    programs: ['General'],
+    tags: ['AIGC', 'FLUX.1', 'Wan2.1', 'Diffusion', 'DDPM', 'Flow Matching', 'Rectified Flow', 'CFG', '扩散模型', '流匹配', '去噪', '雪花噪点'],
+    title: {
+      en: 'Diffusion vs Flow Matching (FLUX.1)',
+      bi: '扩散模型 vs 流匹配实验室 (FLUX.1)',
+    },
+    subtitle: {
+      en: 'Reverse sculpting from random snow noise: compare curved DDPM vs straight-line Flow Matching, Steps & CFG overshoot.',
+      bi: '可视化「雪花噪点逆向雕塑」：双轨对比传统扩散弯路 vs FLUX.1 流匹配直道、采样步数误差与 CFG 过曝机制。',
+    },
+    loader: () => import('./diffusion-flow-matching/model.js'),
+  },
 ];

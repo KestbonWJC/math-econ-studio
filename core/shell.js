@@ -7,6 +7,13 @@ import { RecorderEngine, formatTimeMMSS } from './recorder-engine.js';
 
 const SNAPSHOTS_KEY = 'mathecon_snapshots_v1';
 
+const SUBJECT_ORDER = ['math', 'econ', 'aigc'];
+const SUBJECT_META = {
+  math: { code: 'MATH', en: 'MATH · Mathematics', bi: 'MATH · 数学' },
+  econ: { code: 'ECON', en: 'ECON · Economics', bi: 'ECON · 经济学' },
+  aigc: { code: 'AIGC', en: 'AIGC · Generative AI', bi: 'AIGC · 生成式 AI' },
+};
+
 class StudioShell {
   constructor() {
     this.activeModelMeta = null;
@@ -23,6 +30,7 @@ class StudioShell {
       catalogCount: document.getElementById('catalog-count'),
       catalogSearch: document.getElementById('catalog-search'),
       headerTitle: document.getElementById('header-model-title'),
+      headerSubjectBadge: document.getElementById('header-subject-badge'),
       headerBadge: document.getElementById('header-model-badge'),
       stageFrame: document.getElementById('record-target-stage'),
       stageCamera: document.getElementById('stage-camera'),
@@ -110,6 +118,17 @@ class StudioShell {
     document.getElementById('btn-toggle-catalog').addEventListener('click', openCatalog);
     document.getElementById('btn-close-catalog').addEventListener('click', closeCatalog);
     this.els.catalogBackdrop.addEventListener('click', closeCatalog);
+    if (this.els.headerSubjectBadge) {
+      this.els.headerSubjectBadge.addEventListener('click', () => {
+        const subj = this.activeModelMeta?.subject || 'all';
+        this.filterSubject = subj;
+        document.querySelectorAll('#subject-filters .filter-chip').forEach((b) => {
+          b.classList.toggle('active', b.dataset.subject === subj);
+        });
+        this.renderCatalog();
+        openCatalog();
+      });
+    }
 
     this.els.catalogSearch.addEventListener('input', (e) => {
       this.searchQuery = e.target.value.trim().toLowerCase();
@@ -350,12 +369,23 @@ class StudioShell {
 
   renderCatalog() {
     this.els.catalogCount.textContent = String(MODELS.length);
+
+    // Update subject chip counts dynamically
+    document.querySelectorAll('#subject-filters .filter-chip').forEach((btn) => {
+      const subj = btn.dataset.subject;
+      const count = subj === 'all' ? MODELS.length : MODELS.filter((m) => m.subject === subj).length;
+      const label = subj === 'all' ? t(UI_STRINGS.all) : (SUBJECT_META[subj]?.code || subj.toUpperCase());
+      btn.textContent = `${label} (${count})`;
+    });
+
     const filtered = MODELS.filter((m) => {
       if (this.filterSubject !== 'all' && m.subject !== this.filterSubject) return false;
       if (this.filterProgram !== 'all' && !m.programs.includes(this.filterProgram)) return false;
       if (this.searchQuery) {
         const hay = [
           m.id,
+          m.subject,
+          SUBJECT_META[m.subject]?.code || '',
           m.title.en,
           m.title.bi,
           m.subtitle.en,
@@ -374,13 +404,14 @@ class StudioShell {
       return;
     }
 
-    filtered.forEach((m) => {
+    const createCard = (m) => {
+      const subjCode = SUBJECT_META[m.subject]?.code || m.subject.toUpperCase();
       const card = document.createElement('div');
       card.className = 'model-card' + (this.activeModelMeta?.id === m.id ? ' active' : '');
       card.innerHTML = `
         <div class="model-card-head">
           <div class="model-card-title">${m.icon || '📐'} ${t(m.title)}</div>
-          <span class="subject-badge ${m.subject}">${m.subject === 'math' ? 'Math' : 'Econ'}</span>
+          <span class="subject-badge ${m.subject}">${subjCode}</span>
         </div>
         <div class="model-card-desc">${t(m.subtitle)}</div>
         <div class="model-card-tags">
@@ -392,13 +423,36 @@ class StudioShell {
         this.els.catalogDrawer.classList.remove('open');
         this.els.catalogBackdrop.classList.add('hidden');
       });
-      this.els.catalogList.appendChild(card);
-    });
+      return card;
+    };
+
+    // Group by discipline (MATH / ECON / AIGC) when viewing All without a search filter
+    if (this.filterSubject === 'all' && !this.searchQuery) {
+      SUBJECT_ORDER.forEach((subj) => {
+        const items = filtered.filter((m) => m.subject === subj);
+        if (items.length === 0) return;
+        const header = document.createElement('div');
+        header.className = 'catalog-group-header';
+        header.innerHTML = `
+          <span>${t(SUBJECT_META[subj])}</span>
+          <span class="catalog-group-count">${items.length}</span>
+        `;
+        this.els.catalogList.appendChild(header);
+        items.forEach((m) => this.els.catalogList.appendChild(createCard(m)));
+      });
+    } else {
+      filtered.forEach((m) => this.els.catalogList.appendChild(createCard(m)));
+    }
   }
 
   updateHeaderMeta() {
     if (!this.activeModelMeta) return;
     this.els.headerTitle.textContent = t(this.activeModelMeta.title);
+    if (this.els.headerSubjectBadge) {
+      const subj = this.activeModelMeta.subject;
+      this.els.headerSubjectBadge.className = `subject-badge ${subj} header-subject-btn`;
+      this.els.headerSubjectBadge.textContent = SUBJECT_META[subj]?.code || subj.toUpperCase();
+    }
     this.els.headerBadge.textContent = this.activeModelMeta.programs.slice(0, 2).join(' · ');
   }
 

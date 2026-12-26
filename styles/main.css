@@ -21,6 +21,8 @@
   --success-soft: rgba(24, 128, 56, 0.12);
   --warning: #B85D00;
   --warning-soft: rgba(255, 224, 102, 0.45);
+  --aigc: #7C3AED;
+  --aigc-soft: rgba(124, 58, 237, 0.13);
   --highlight: #FFE066;
   --shadow-sm: 0 2px 8px rgba(95, 76, 44, 0.06);
   --shadow-md: 0 8px 28px rgba(60, 48, 28, 0.12);
@@ -45,6 +47,8 @@
   --success-soft: rgba(76, 217, 123, 0.16);
   --warning: #FFD166;
   --warning-soft: rgba(255, 209, 102, 0.18);
+  --aigc: #A78BFA;
+  --aigc-soft: rgba(167, 139, 250, 0.18);
   --highlight: rgba(255, 224, 102, 0.28);
   --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.5);
@@ -69,6 +73,8 @@
   --success-soft: rgba(74, 222, 128, 0.2);
   --warning: #FFE066;
   --warning-soft: rgba(255, 224, 102, 0.22);
+  --aigc: #C084FC;
+  --aigc-soft: rgba(192, 132, 252, 0.22);
   --highlight: rgba(255, 224, 102, 0.3);
   --shadow-sm: none;
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.8);
@@ -93,6 +99,8 @@
   --success-soft: rgba(82, 196, 26, 0.22);
   --warning: #FFE066;
   --warning-soft: rgba(255, 224, 102, 0.25);
+  --aigc: #F472B6;
+  --aigc-soft: rgba(244, 114, 182, 0.25);
   --highlight: rgba(255, 224, 102, 0.35);
   --shadow-sm: none;
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
@@ -546,6 +554,46 @@ html, body {
 
 .subject-badge.math { background: var(--primary-soft); color: var(--primary); }
 .subject-badge.econ { background: var(--warning-soft); color: var(--warning); }
+.subject-badge.aigc { background: var(--aigc-soft); color: var(--aigc); }
+
+.header-subject-btn {
+  border: none;
+  cursor: pointer;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.header-subject-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(0.95);
+}
+
+.catalog-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px 2px;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  border-bottom: 1px dashed var(--border);
+}
+
+.catalog-group-header:first-child {
+  margin-top: 0;
+}
+
+.catalog-group-count {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
 
 .model-card-tags {
   display: flex;
@@ -1624,4 +1672,182 @@ body.clean-stage .stage-frame {
     justify-content: space-between;
   }
   .header-center .tool-txt { display: none; }
+}
+
+
+/* ============================================================
+   A-Level Textbook Terminology (Column Vectors & Fractions)
+   & Step-by-Step Algebraic Derivation Panel
+   ============================================================ */
+
+.col-vec {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 2px;
+  font-family: "Times New Roman", Georgia, serif;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.col-vec .cv-paren {
+  font-size: 23px;
+  font-weight: 400;
+  line-height: 0.9;
+  transform: scaleX(0.72);
+  color: var(--primary);
+}
+
+.col-vec .cv-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  line-height: 1.15;
+  padding: 0 2px;
+  color: var(--text);
+}
+
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 2px;
+  font-family: "Times New Roman", Georgia, serif;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.05;
+}
+
+.math-frac .mf-num {
+  padding: 0 3px 1px;
+  border-bottom: 1.2px solid currentColor;
+}
+
+.math-frac .mf-den {
+  padding: 1px 3px 0;
+}
+
+.textbook-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  line-height: 1.55;
+}
+
+.textbook-box .tb-general {
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border-strong);
+  font-size: 12px;
+}
+
+.textbook-box .tb-live {
+  font-size: 12.2px;
+}
+
+.textbook-box .tb-zh-note {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.textbook-box .tb-heading {
+  font-weight: 800;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+.textbook-box .tb-step-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.alg-steps-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.alg-orig-line,
+.alg-step-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 7px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.alg-orig-line {
+  border-style: dashed;
+}
+
+.alg-step-row.final {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+
+.alg-step-pill {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.alg-step-pill.orig {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.alg-step-pill.final {
+  background: var(--danger);
+  color: #fff;
+}
+
+.alg-math-text {
+  font-family: "Times New Roman", Georgia, serif;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.alg-step-row.final .alg-math-text {
+  color: var(--danger);
+  font-size: 14px;
+}
+
+.alg-eq-sign {
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.alg-step-row.final .alg-eq-sign {
+  color: var(--danger);
+}
+
+.alg-sub-hl {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+}
+
+.alg-brk-hl {
+  color: var(--warning);
+  font-weight: 800;
 }

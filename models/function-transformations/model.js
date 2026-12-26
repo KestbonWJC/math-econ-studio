@@ -1,9 +1,16 @@
 // models/function-transformations/model.js
 // Deep Interactive Studio: Edexcel P1 6 Core Transformations + Combined a·f(bx+p)+d Order Traps
+// + Algebraic Derivation Mode (arbitrary f(x) & symbolic f(...) substitution/expansion on canvas)
+// + Authentic A-Level Textbook Terminology (column vectors, scale factors, axis phrasing)
 // + 7 Base Functions (incl. Reciprocal with moving asymptotes) + Custom f(x) + Direct Canvas Dragging
 
 import { getPalette, getLang } from '../../core/theme-i18n.js';
 import { compileMathExpr } from '../../core/math-parser.js';
+import {
+  buildAlgebraicDerivation,
+  buildParamTransformExpr,
+  toNiceFraction,
+} from '../../core/symbolic-algebra.js';
 
 const BASE_FUNCTIONS = [
   {
@@ -97,6 +104,338 @@ const BASE_FUNCTIONS = [
   },
 ];
 
+// ---------- Formatting & Authentic Edexcel A-Level Textbook Terminology ----------
+
+function fmt(n) {
+  if (!Number.isFinite(n)) return '—';
+  if (Math.abs(n) < 1e-6) return '0';
+  const r = Math.round(n * 100) / 100;
+  return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function fmtSigned(n) {
+  if (!Number.isFinite(n) || Math.abs(n) < 1e-6) return '0';
+  return n < 0 ? `−${fmt(Math.abs(n))}` : fmt(n);
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function colVecHtml(dxText, dyText) {
+  return `<span class="col-vec" aria-label="vector (${dxText}, ${dyText})"><span class="cv-paren">(</span><span class="cv-stack"><span>${dxText}</span><span>${dyText}</span></span><span class="cv-paren">)</span></span>`;
+}
+
+function fracHtml(val) {
+  const f = toNiceFraction(val, 12);
+  if (!f.isFrac) return f.text;
+  return `${f.sign < 0 ? '−' : ''}<span class="math-frac"><span class="mf-num">${f.num}</span><span class="mf-den">${f.den}</span></span>`;
+}
+
+function unitWord(absVal) {
+  return Math.abs(absVal - 1) < 1e-4 ? 'unit' : 'units';
+}
+
+function scaleCoordPhrase(sf) {
+  const abs = Math.abs(sf);
+  if (Math.abs(abs - 2) < 1e-3) return 'doubled';
+  if (Math.abs(abs - 0.5) < 1e-3) return 'halved';
+  if (Math.abs(abs - 3) < 1e-3) return 'tripled';
+  if (Math.abs(abs - 1 / 3) < 1e-3) return 'divided by 3';
+  if (Math.abs(abs - 0.25) < 1e-3) return 'quartered';
+  return `multiplied by ${toNiceFraction(abs, 12).text}`;
+}
+
+function scaleCoordPhraseBi(sf) {
+  const abs = Math.abs(sf);
+  if (Math.abs(abs - 2) < 1e-3) return '翻倍 (×2)';
+  if (Math.abs(abs - 0.5) < 1e-3) return '减半 (×1/2)';
+  if (Math.abs(abs - 3) < 1e-3) return '变为 3 倍 (×3)';
+  if (Math.abs(abs - 1 / 3) < 1e-3) return '缩小为 1/3 (÷3)';
+  return `乘以 ${toNiceFraction(abs, 12).text}`;
+}
+
+/**
+ * Generates authentic Edexcel Pure 1 / IAL P1 textbook wording (general theorem + live instance + canvas spec)
+ * for each of the 6 single transformation modes.
+ */
+function buildSingleTextbookSpec(modeIdx, v, en) {
+  const fNice = toNiceFraction(v, 12);
+
+  if (modeIdx === 0) {
+    // Vertical translation y = f(x) + a
+    const general = en
+      ? `The graph of <i>y</i> = f(<i>x</i>) + <i>a</i> is a <b>translation</b> of the graph <i>y</i> = f(<i>x</i>) by the vector ${colVecHtml('0', '<i>a</i>')}.`
+      : `<b>A-Level 课本原话：</b>The graph of <i>y</i> = f(<i>x</i>) + <i>a</i> is a <b>translation</b> of the graph <i>y</i> = f(<i>x</i>) by the vector ${colVecHtml('0', '<i>a</i>')}.`;
+
+    if (Math.abs(v) < 1e-4) {
+      return {
+        generalHtml: general,
+        liveHtml: en
+          ? `<i>y</i> = f(<i>x</i>) — no translation (vector ${colVecHtml('0', '0')}).`
+          : `<i>y</i> = f(<i>x</i>) — 无平移（向量 ${colVecHtml('0', '0')}）。`,
+        canvasSpec: {
+          title: 'A-Level Terminology',
+          eq: 'y = f(x)',
+          line1BeforeVec: 'Translation by vector ',
+          vec: ['0', '0'],
+          line1AfterVec: '',
+          line2: en ? 'No vertical shift (a = 0).' : 'a = 0，图像未平移',
+        },
+      };
+    }
+    const absV = Math.abs(v);
+    const dirEn = v > 0 ? 'positive y-axis' : 'negative y-axis';
+    const dirBi = v > 0 ? 'y 轴正方向（向上）' : 'y 轴负方向（向下）';
+    const eqStr = `y = f(x) ${v > 0 ? '+ ' + fmt(absV) : '− ' + fmt(absV)}`;
+    const liveEn = `<b>${eqStr}</b> is a <b>translation</b> by the vector ${colVecHtml('0', fmtSigned(v))}, or <b>${fmt(absV)} ${unitWord(absV)}</b> in the direction of the <b>${dirEn}</b>.`;
+    const liveBi = `${liveEn}<div class="tb-zh-note">中文释义：沿 ${dirBi} 平移 ${fmt(absV)} 个单位（所有点 y 坐标 ${v > 0 ? '+' : '−'} ${fmt(absV)}）。</div>`;
+
+    return {
+      generalHtml: general,
+      liveHtml: en ? liveEn : liveBi,
+      canvasSpec: {
+        title: en ? 'A-Level Textbook Description' : 'A-Level 课本标准描述',
+        eq: eqStr,
+        line1BeforeVec: 'is a translation ',
+        vec: ['0', fmtSigned(v)],
+        line1AfterVec: ',',
+        line2: `or ${fmt(absV)} ${unitWord(absV)} in the direction of the ${dirEn}.`,
+      },
+    };
+  }
+
+  if (modeIdx === 1) {
+    // Horizontal translation y = f(x + a)
+    const general = en
+      ? `The graph of <i>y</i> = f(<i>x</i> + <i>a</i>) is a <b>translation</b> of the graph <i>y</i> = f(<i>x</i>) by the vector ${colVecHtml('−<i>a</i>', '0')}.`
+      : `<b>A-Level 课本原话：</b>The graph of <i>y</i> = f(<i>x</i> + <i>a</i>) is a <b>translation</b> of the graph <i>y</i> = f(<i>x</i>) by the vector ${colVecHtml('−<i>a</i>', '0')}.`;
+
+    if (Math.abs(v) < 1e-4) {
+      return {
+        generalHtml: general,
+        liveHtml: en
+          ? `<i>y</i> = f(<i>x</i>) — no translation (vector ${colVecHtml('0', '0')}).`
+          : `<i>y</i> = f(<i>x</i>) — 无平移（向量 ${colVecHtml('0', '0')}）。`,
+        canvasSpec: {
+          title: 'A-Level Terminology',
+          eq: 'y = f(x)',
+          line1BeforeVec: 'Translation by vector ',
+          vec: ['0', '0'],
+          line1AfterVec: '',
+          line2: en ? 'No horizontal shift (a = 0).' : 'a = 0，图像未平移',
+        },
+      };
+    }
+    const shift = -v;
+    const absShift = Math.abs(shift);
+    const dirEn = shift > 0 ? 'positive x-axis' : 'negative x-axis';
+    const dirBi = shift > 0 ? 'x 轴正方向（向右）' : 'x 轴负方向（向左）';
+    const eqStr = `y = f(x ${v > 0 ? '+ ' + fmt(v) : '− ' + fmt(Math.abs(v))})`;
+    const liveEn = `<b>${eqStr}</b> is a <b>translation</b> by the vector ${colVecHtml(fmtSigned(shift), '0')}, or <b>${fmt(absShift)} ${unitWord(absShift)}</b> in the direction of the <b>${dirEn}</b>.`;
+    const liveBi = `${liveEn}<div class="tb-zh-note">中文释义：沿 ${dirBi} 平移 ${fmt(absShift)} 个单位（括号内反着来，x → x ${shift > 0 ? '+' : '−'} ${fmt(absShift)}）。</div>`;
+
+    return {
+      generalHtml: general,
+      liveHtml: en ? liveEn : liveBi,
+      canvasSpec: {
+        title: en ? 'A-Level Textbook Description' : 'A-Level 课本标准描述',
+        eq: eqStr,
+        line1BeforeVec: 'is a translation ',
+        vec: [fmtSigned(shift), '0'],
+        line1AfterVec: ',',
+        line2: `or ${fmt(absShift)} ${unitWord(absShift)} in the direction of the ${dirEn}.`,
+      },
+    };
+  }
+
+  if (modeIdx === 2) {
+    // Vertical stretch y = a f(x)
+    const general = en
+      ? `The graph of <i>y</i> = <i>a</i>f(<i>x</i>) is a <b>stretch</b> of the graph <i>y</i> = f(<i>x</i>) by a <b>scale factor</b> of <i>a</i> in the vertical direction.`
+      : `<b>A-Level 课本原话：</b>The graph of <i>y</i> = <i>a</i>f(<i>x</i>) is a <b>stretch</b> of the graph <i>y</i> = f(<i>x</i>) by a <b>scale factor</b> of <i>a</i> in the vertical direction.`;
+
+    const eqStr = `y = ${fNice.text}f(x)`;
+    const sfHtml = fracHtml(v);
+    const liveEn = Math.abs(v - 1) < 1e-4
+      ? `<b>y = f(x)</b> — scale factor 1 (unchanged).`
+      : `<b>${eqStr}</b> is a <b>stretch</b> with <b>scale factor ${sfHtml}</b> in the <b>y-direction</b> (parallel to the y-axis). All y-coordinates are ${scaleCoordPhrase(v)}.`;
+    const liveBi = Math.abs(v - 1) < 1e-4
+      ? `<b>y = f(x)</b> — 伸缩系数为 1（保持原图）。`
+      : `${liveEn}<div class="tb-zh-note">中文释义：沿 y 轴方向（垂直方向）伸缩，比例因子为 ${fNice.text}；所有 y 坐标${scaleCoordPhraseBi(v)}，x 截距不变。</div>`;
+
+    return {
+      generalHtml: general,
+      liveHtml: en ? liveEn : liveBi,
+      canvasSpec: {
+        title: en ? 'A-Level Textbook Description' : 'A-Level 课本标准描述',
+        eq: eqStr,
+        line1BeforeVec: `is a stretch with scale factor ${fNice.text} in the y-direction.`,
+        vec: null,
+        line1AfterVec: '',
+        line2: Math.abs(v - 1) < 1e-4
+          ? 'All y-coordinates stay unchanged (x-intercepts invariant).'
+          : `All y-coordinates are ${scaleCoordPhrase(v)}.`,
+      },
+    };
+  }
+
+  if (modeIdx === 3) {
+    // Horizontal stretch y = f(ax)
+    const sf = Math.abs(v) > 1e-6 ? 1 / v : 1;
+    const sfNice = toNiceFraction(sf, 12);
+    const general = en
+      ? `The graph of <i>y</i> = f(<i>ax</i>) is a <b>stretch</b> of the graph <i>y</i> = f(<i>x</i>) by a <b>scale factor</b> of <span class="math-frac"><span class="mf-num">1</span><span class="mf-den"><i>a</i></span></span> in the horizontal direction.`
+      : `<b>A-Level 课本原话：</b>The graph of <i>y</i> = f(<i>ax</i>) is a <b>stretch</b> of the graph <i>y</i> = f(<i>x</i>) by a <b>scale factor</b> of <span class="math-frac"><span class="mf-num">1</span><span class="mf-den"><i>a</i></span></span> in the horizontal direction.`;
+
+    const eqStr = `y = f(${fNice.text}x)`;
+    const sfHtml = fracHtml(sf);
+    const liveEn = Math.abs(v - 1) < 1e-4
+      ? `<b>y = f(x)</b> — scale factor 1 (unchanged).`
+      : `<b>${eqStr}</b> is a <b>stretch</b> with <b>scale factor ${sfHtml}</b> in the <b>x-direction</b> (parallel to the x-axis). All x-coordinates are ${scaleCoordPhrase(sf)}.`;
+    const liveBi = Math.abs(v - 1) < 1e-4
+      ? `<b>y = f(x)</b> — 伸缩系数为 1（保持原图）。`
+      : `${liveEn}<div class="tb-zh-note">中文释义：沿 x 轴方向（水平方向）伸缩，比例因子为 1/${fNice.text} = ${sfNice.text}；所有 x 坐标${scaleCoordPhraseBi(sf)}，y 截距不变。</div>`;
+
+    return {
+      generalHtml: general,
+      liveHtml: en ? liveEn : liveBi,
+      canvasSpec: {
+        title: en ? 'A-Level Textbook Description' : 'A-Level 课本标准描述',
+        eq: eqStr,
+        line1BeforeVec: `is a stretch with scale factor ${sfNice.text} in the x-direction.`,
+        vec: null,
+        line1AfterVec: '',
+        line2: Math.abs(v - 1) < 1e-4
+          ? 'All x-coordinates stay unchanged (y-intercept invariant).'
+          : `All x-coordinates are ${scaleCoordPhrase(sf)}.`,
+      },
+    };
+  }
+
+  if (modeIdx === 4) {
+    // Reflection in x-axis
+    const general = en
+      ? `The graph of <i>y</i> = −f(<i>x</i>) is a <b>reflection</b> of the graph <i>y</i> = f(<i>x</i>) <b>in the x-axis</b>.`
+      : `<b>A-Level 课本原话：</b>The graph of <i>y</i> = −f(<i>x</i>) is a <b>reflection</b> of the graph <i>y</i> = f(<i>x</i>) <b>in the x-axis</b>.`;
+    const liveEn = `<b>y = −f(x)</b> is a <b>reflection in the x-axis</b> (must write "in", not "about/across"!). All y-coordinates change sign (y → −y).`;
+    const liveBi = `${liveEn}<div class="tb-zh-note">中文释义：关于 x 轴对称翻折（考纲固定介词 in the x-axis）；所有 x 截距保持不动。</div>`;
+    return {
+      generalHtml: general,
+      liveHtml: en ? liveEn : liveBi,
+      canvasSpec: {
+        title: en ? 'A-Level Textbook Description' : 'A-Level 课本标准描述',
+        eq: 'y = −f(x)',
+        line1BeforeVec: 'is a reflection in the x-axis.',
+        vec: null,
+        line1AfterVec: '',
+        line2: 'All y-coordinates change sign (x-intercepts invariant).',
+      },
+    };
+  }
+
+  // modeIdx === 5: Reflection in y-axis
+  const general = en
+    ? `The graph of <i>y</i> = f(−<i>x</i>) is a <b>reflection</b> of the graph <i>y</i> = f(<i>x</i>) <b>in the y-axis</b>.`
+    : `<b>A-Level 课本原话：</b>The graph of <i>y</i> = f(−<i>x</i>) is a <b>reflection</b> of the graph <i>y</i> = f(<i>x</i>) <b>in the y-axis</b>.`;
+  const liveEn = `<b>y = f(−x)</b> is a <b>reflection in the y-axis</b> (must write "in"!). All x-coordinates change sign (x → −x).`;
+  const liveBi = `${liveEn}<div class="tb-zh-note">中文释义：关于 y 轴对称翻折（考纲固定介词 in the y-axis）；y 截距保持不动。</div>`;
+  return {
+    generalHtml: general,
+    liveHtml: en ? liveEn : liveBi,
+    canvasSpec: {
+      title: en ? 'A-Level Textbook Description' : 'A-Level 课本标准描述',
+      eq: 'y = f(−x)',
+      line1BeforeVec: 'is a reflection in the y-axis.',
+      vec: null,
+      line1AfterVec: '',
+      line2: 'All x-coordinates change sign (y-intercept invariant).',
+    },
+  };
+}
+
+/**
+ * Generates authentic A-Level step-by-step description for y = a·f(bx + p) + d
+ * (returns both HTML lines with column vectors and concise canvas summary).
+ */
+function buildParamAlevelDescription(a, b, p, d, order = 'shift-first', en = true) {
+  const safeB = Math.abs(b) < 0.05 ? (b >= 0 ? 0.05 : -0.05) : b;
+  const htmlSteps = [];
+  const plainSteps = [];
+
+  const pushHShift = (shiftVal) => {
+    if (Math.abs(shiftVal) < 1e-4) return;
+    const absS = Math.abs(shiftVal);
+    const dir = shiftVal > 0 ? 'positive x-axis' : 'negative x-axis';
+    htmlSteps.push(
+      `<b>Translation</b> by the vector ${colVecHtml(fmtSigned(shiftVal), '0')} (${fmt(absS)} ${unitWord(absS)} in the direction of the ${dir})`
+    );
+    plainSteps.push(`Translate (${fmtSigned(shiftVal)}, 0) [${dir}]`);
+  };
+
+  const pushHStretch = (bVal) => {
+    if (Math.abs(bVal - 1) < 1e-4) return;
+    if (Math.abs(bVal + 1) < 1e-4) {
+      htmlSteps.push(`<b>Reflection</b> in the <b>y-axis</b>`);
+      plainSteps.push(`Reflect in y-axis`);
+      return;
+    }
+    const sf = 1 / Math.abs(bVal);
+    const sfNice = toNiceFraction(sf, 12);
+    if (bVal < 0) {
+      htmlSteps.push(`<b>Reflection</b> in the <b>y-axis</b> & <b>stretch</b> scale factor ${fracHtml(sf)} in the <b>x-direction</b>`);
+      plainSteps.push(`Reflect in y-axis + x-stretch SF ${sfNice.text}`);
+    } else {
+      htmlSteps.push(`<b>Stretch</b> with <b>scale factor ${fracHtml(sf)}</b> in the <b>x-direction</b> (parallel to the x-axis)`);
+      plainSteps.push(`Stretch SF ${sfNice.text} in x-direction`);
+    }
+  };
+
+  if (order === 'shift-first') {
+    pushHShift(-p);
+    pushHStretch(safeB);
+  } else {
+    pushHStretch(safeB);
+    pushHShift(-p / safeB);
+  }
+
+  // Vertical stretch / reflection
+  if (Math.abs(a + 1) < 1e-4) {
+    htmlSteps.push(`<b>Reflection</b> in the <b>x-axis</b>`);
+    plainSteps.push(`Reflect in x-axis`);
+  } else if (Math.abs(a - 1) >= 1e-4) {
+    const absA = Math.abs(a);
+    const sfNice = toNiceFraction(absA, 12);
+    if (a < 0) {
+      htmlSteps.push(`<b>Reflection</b> in the <b>x-axis</b> & <b>stretch</b> scale factor ${fracHtml(absA)} in the <b>y-direction</b>`);
+      plainSteps.push(`Reflect in x-axis + y-stretch SF ${sfNice.text}`);
+    } else {
+      htmlSteps.push(`<b>Stretch</b> with <b>scale factor ${fracHtml(absA)}</b> in the <b>y-direction</b> (parallel to the y-axis)`);
+      plainSteps.push(`Stretch SF ${sfNice.text} in y-direction`);
+    }
+  }
+
+  // Vertical translation
+  if (Math.abs(d) >= 1e-4) {
+    const absD = Math.abs(d);
+    const dir = d > 0 ? 'positive y-axis' : 'negative y-axis';
+    htmlSteps.push(
+      `<b>Translation</b> by the vector ${colVecHtml('0', fmtSigned(d))} (${fmt(absD)} ${unitWord(absD)} in the direction of the ${dir})`
+    );
+    plainSteps.push(`Translate (0, ${fmtSigned(d)}) [${dir}]`);
+  }
+
+  if (htmlSteps.length === 0) {
+    const idle = en ? 'Identity transformation — curve unchanged.' : '恒等变换 — 图像保持不变。';
+    return { htmlSteps: [idle], plainSteps: [idle] };
+  }
+  return { htmlSteps, plainSteps };
+}
+
 const SINGLE_MODES = [
   {
     name: { en: '1. Vertical Translation', bi: '1. 上下平移' },
@@ -113,10 +452,8 @@ const SINGLE_MODES = [
       en: '<strong>Outside f(x) acts on y directly:</strong> x stays fixed, every y-coordinate becomes <b>y + a</b>.',
       bi: '<strong>括号外面动 y（顺着来）</strong>：x 不变，所有点 y 坐标直接 <b>+ a</b>（正上负下）。',
     },
-    ms: (v, en) => en
-      ? `<b>Mark Scheme:</b> Translation by the vector (0, ${fmt(v)})`
-      : `<b>Edexcel 满分话术：</b>Translation by the vector (0, ${fmt(v)})`,
     badge: (v) => `y = f(x) ${v >= 0 ? '+ ' + fmt(v) : '− ' + fmt(Math.abs(v))}`,
+    toTransformExpr: (v) => buildParamTransformExpr(1, 1, 0, v),
     mapPt: (p, a) => ({ x: p.x, y: p.y + a, pinned: false }),
     evalY: (fn, x, a) => fn(x) + a,
     mapAsym: (as, a) => ({ v: [...as.v], h: as.h.map((y) => y + a) }),
@@ -128,18 +465,16 @@ const SINGLE_MODES = [
     min: -4, max: 4, init: 0,
     presets: [
       { label: 'a = 0', val: 0 },
-      { label: 'f(x + 3) ←3', val: 3 },
+      { label: 'f(x + 2) ←2', val: 2 },
       { label: 'f(x − 2) →2', val: -2 },
     ],
     keyframes: [0, 3, 3, -2, -2, 0],
     rule: {
-      en: '<strong>Inside f(x) acts on x inversely:</strong> y stays fixed, every x becomes <b>x − a</b>. So f(x + 3) shifts <b>LEFT 3</b>!',
-      bi: '<strong>括号里面动 x（反着来）</strong>：y 不变，x 坐标变成 <b>x − a</b>。所以 f(x + 3) 是往<b>左</b>移 3 格！',
+      en: '<strong>Inside f(x) acts on x inversely:</strong> y stays fixed, every x becomes <b>x − a</b>. So f(x + 2) shifts <b>LEFT 2</b>!',
+      bi: '<strong>括号里面动 x（反着来）</strong>：y 不变，x 坐标变成 <b>x − a</b>。所以 f(x + 2) 是往<b>左</b>移 2 格！',
     },
-    ms: (v, en) => en
-      ? `<b>Mark Scheme:</b> Translation by the vector (${fmt(-v)}, 0)`
-      : `<b>Edexcel 满分话术：</b>Translation by the vector (${fmt(-v)}, 0)`,
     badge: (v) => `y = f(x ${v >= 0 ? '+ ' + fmt(v) : '− ' + fmt(Math.abs(v))})`,
+    toTransformExpr: (v) => buildParamTransformExpr(1, 1, v, 0),
     mapPt: (p, a) => ({ x: p.x - a, y: p.y, pinned: false }),
     evalY: (fn, x, a) => fn(x + a),
     mapAsym: (as, a) => ({ v: as.v.map((x) => x - a), h: [...as.h] }),
@@ -152,17 +487,15 @@ const SINGLE_MODES = [
     presets: [
       { label: 'a = 1', val: 1 },
       { label: '2 f(x) ×2', val: 2 },
-      { label: '0.5 f(x) ÷2', val: 0.5 },
+      { label: '½ f(x) ÷2', val: 0.5 },
     ],
     keyframes: [1, 2.2, 2.2, 0.5, 0.5, 1],
     rule: {
       en: '<strong>Multiply y by a:</strong> x stays fixed, y becomes <b>a·y</b>. Notice <b>x-intercepts (y = 0) are invariant!</b>',
       bi: '<strong>括号外乘 a</strong>：x 不变，y 乘以 a。注意：<b>x 轴截距（y = 0）死死钉住不动</b>！',
     },
-    ms: (v, en) => en
-      ? `<b>Mark Scheme:</b> Stretch parallel to the y-axis with scale factor ${fmt(v)}`
-      : `<b>Edexcel 满分话术：</b>Stretch parallel to the y-axis with scale factor ${fmt(v)}`,
-    badge: (v) => `y = ${fmt(v)} f(x)`,
+    badge: (v) => `y = ${toNiceFraction(v, 12).text} f(x)`,
+    toTransformExpr: (v) => buildParamTransformExpr(v, 1, 0, 0),
     mapPt: (p, a) => ({ x: p.x, y: p.y * a, pinned: Math.abs(p.y) < 1e-6 }),
     evalY: (fn, x, a) => a * fn(x),
     mapAsym: (as, a) => ({ v: [...as.v], h: as.h.map((y) => y * a) }),
@@ -171,21 +504,19 @@ const SINGLE_MODES = [
     name: { en: '4. Horizontal Stretch', bi: '4. 水平伸缩' },
     eq: 'y = f(ax)',
     sliderLabel: { en: 'Factor a (inside · ÷a)', bi: '系数 a（括号内 · 除以 a）' },
-    min: 0.4, max: 2.5, init: 1,
+    min: 0.25, max: 3, init: 1,
     presets: [
       { label: 'a = 1', val: 1 },
-      { label: 'f(2x) SF 1/2', val: 2 },
-      { label: 'f(0.5x) SF 2', val: 0.5 },
+      { label: 'f(2x) SF ½', val: 2 },
+      { label: 'f(½x) SF 2', val: 0.5 },
     ],
     keyframes: [1, 2, 2, 0.5, 0.5, 1],
     rule: {
       en: '<strong>Divide x by a (inverse!):</strong> y stays fixed, x becomes <b>x ÷ a</b>. <b>y-intercept (x = 0) stays invariant!</b>',
       bi: '<strong>括号内除以 a（反着来）</strong>：y 不变，x 变成 <b>x ÷ a</b>。<b>y 轴截距（x = 0）钉住不动</b>！',
     },
-    ms: (v, en) => en
-      ? `<b>Mark Scheme:</b> Stretch parallel to the x-axis with scale factor ${fmt(1 / v)}`
-      : `<b>Edexcel 满分话术：</b>Stretch parallel to the x-axis with scale factor ${fmt(1 / v)}`,
-    badge: (v) => `y = f(${fmt(v)}x)`,
+    badge: (v) => `y = f(${toNiceFraction(v, 12).text}x)`,
+    toTransformExpr: (v) => buildParamTransformExpr(1, v, 0, 0),
     mapPt: (p, a) => ({ x: p.x / a, y: p.y, pinned: Math.abs(p.x) < 1e-6 }),
     evalY: (fn, x, a) => fn(a * x),
     mapAsym: (as, a) => ({ v: as.v.map((x) => x / a), h: [...as.h] }),
@@ -204,10 +535,8 @@ const SINGLE_MODES = [
       en: '<strong>Minus outside f(x):</strong> (x, y) → <b>(x, −y)</b>. Every x-intercept stays pinned!',
       bi: '<strong>负号在括号外</strong>：(x, y) → <b>(x, −y)</b>，所有 x 轴截距钉住不动！',
     },
-    ms: (_, en) => en
-      ? '<b>Mark Scheme:</b> Reflection in the x-axis (must use "in"!)'
-      : '<b>Edexcel 满分话术：</b>Reflection in the x-axis（介词必须用 in！）',
     badge: (v) => (v < 0 ? 'y = −f(x)' : 'y = f(x) → −f(x)'),
+    toTransformExpr: (v) => (v < 0 ? '-f(x)' : 'f(x)'),
     mapPt: (p, t) => ({ x: p.x, y: p.y * t, pinned: Math.abs(p.y) < 1e-6 }),
     evalY: (fn, x, t) => t * fn(x),
     mapAsym: (as, t) => ({ v: [...as.v], h: as.h.map((y) => y * t) }),
@@ -226,30 +555,26 @@ const SINGLE_MODES = [
       en: '<strong>Minus inside f(x):</strong> (x, y) → <b>(−x, y)</b>. y-intercept stays pinned! (Asymmetric f(x)=(x−2)²−1 makes reflection obvious.)',
       bi: '<strong>负号在括号内</strong>：(x, y) → <b>(−x, y)</b>，y 轴截距钉住不动！（用不对称抛物线一眼看清左右镜像）',
     },
-    ms: (_, en) => en
-      ? '<b>Mark Scheme:</b> Reflection in the y-axis (must use "in"!)'
-      : '<b>Edexcel 满分话术：</b>Reflection in the y-axis（介词必须用 in！）',
     badge: (v) => (v > 0.5 ? 'y = f(−x)' : 'y = f(x) → f(−x)'),
+    toTransformExpr: (v) => (v > 0.5 ? 'f(-x)' : 'f(x)'),
     mapPt: (p, t) => ({ x: p.x * (1 - 2 * t), y: p.y, pinned: Math.abs(p.x) < 1e-6 }),
     evalMorphX: (x, t) => x * (1 - 2 * t),
     mapAsym: (as, t) => ({ v: as.v.map((x) => x * (1 - 2 * t)), h: [...as.h] }),
   },
 ];
 
-function fmt(n) {
-  if (!Number.isFinite(n)) return '—';
-  if (Math.abs(n) < 1e-6) return '0';
-  const r = Math.round(n * 100) / 100;
-  return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
-}
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+const ALGEBRA_QUICK_FORMS = [
+  { label: 'f(x + 2)', expr: 'f(x + 2)', params: { a: 1, b: 1, p: 2, d: 0 } },
+  { label: 'f(x) + 3', expr: 'f(x) + 3', params: { a: 1, b: 1, p: 0, d: 3 } },
+  { label: '2f(x)', expr: '2*f(x)', params: { a: 2, b: 1, p: 0, d: 0 } },
+  { label: 'f(2x)', expr: 'f(2*x)', params: { a: 1, b: 2, p: 0, d: 0 } },
+  { label: 'f(½x)', expr: 'f(0.5*x)', params: { a: 1, b: 0.5, p: 0, d: 0 } },
+  { label: '−f(x)', expr: '-f(x)', params: { a: -1, b: 1, p: 0, d: 0 } },
+  { label: 'f(−x)', expr: 'f(-x)', params: { a: 1, b: -1, p: 0, d: 0 } },
+  { label: '2f(x+1)+3', expr: '2*f(x + 1) + 3', params: { a: 2, b: 1, p: 1, d: 3 } },
+  { label: 'f(2x+1)−2', expr: 'f(2*x + 1) - 2', params: { a: 1, b: 2, p: 1, d: -2 } },
+  { label: 'f(x²)', expr: 'f(x^2)', params: null },
+];
 
 const CUSTOM_PRESETS_KEY = 'mathecon_tf_custom_presets_v1';
 
@@ -280,19 +605,19 @@ function formatAutoPresetLabel(modeIdx, val) {
     return val > 0 ? `f(x + ${fmt(val)}) ←${fmt(val)}` : `f(x − ${fmt(Math.abs(val))}) →${fmt(Math.abs(val))}`;
   }
   if (modeIdx === 2) {
-    return `${fmt(val)} f(x) ×${fmt(val)}`;
+    return `${toNiceFraction(val, 12).text} f(x)`;
   }
   if (modeIdx === 3) {
-    const sf = Math.abs(val) > 1e-6 ? fmt(1 / val) : '∞';
-    return `f(${fmt(val)}x) SF ${sf}`;
+    const sf = Math.abs(val) > 1e-6 ? toNiceFraction(1 / val, 12).text : '∞';
+    return `f(${toNiceFraction(val, 12).text}x) SF ${sf}`;
   }
   return `t = ${fmt(val)}`;
 }
 
 const DEFAULT_STATE = {
-  studioTab: 'single', // 'single' | 'combined'
+  studioTab: 'single', // 'single' | 'combined' | 'algebra'
   funcId: 'parabola-asym',
-  customExpr: 'x^3 - 3*x',
+  customExpr: 'x^2 - 4*x',
   modeIdx: 0,
   param: 0,
   // Combined: y = a * f(b*x + p) + d
@@ -300,8 +625,18 @@ const DEFAULT_STATE = {
   combB: 2,
   combP: 3,
   combD: 0,
-  combOrder: 'shift-first', // 'shift-first' (f(x+p) then f(bx+p)) | 'stretch-first' (f(bx) then f(b(x+p/b)))
+  combOrder: 'shift-first', // 'shift-first' | 'stretch-first'
   showIntermediate: true,
+  // Algebraic Derivation Mode:
+  algSource: 'params', // 'params' (sliders a,b,p,d) | 'symbolic' (arbitrary f(...) expression)
+  algA: 2,
+  algB: 1,
+  algP: 1,
+  algD: 3,
+  algSymbolicExpr: '2*f(x + 1) + 3',
+  // On-canvas pedagogical overlays
+  showTextbookOnGraph: true,
+  showAlgebraOnGraph: false, // automatically treated as ON in 'algebra' tab
   zoom: 1.0,
   viewCenterX: 0,
   viewCenterY: 0.6,
@@ -343,8 +678,15 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
 
   let customCompiled = compileMathExpr(state.customExpr);
   let customPresets = loadCustomPresets();
-  // Inline bubble editor state: null | { mode: 'add' | 'edit', id?: string, val: string, label: string }
   let bubbleEditor = null;
+
+  // Draggable on-canvas callout card positions & hitboxes
+  const cardBounds = { orig: null, newCard: null };
+  const cardPos = { orig: null, newCard: null }; // null = smart auto-place; { x, y } = user-dragged
+
+  // Cached symbolic derivation so draw() stays 60fps fast
+  let cachedDerivKey = '';
+  let cachedDeriv = null;
 
   // Canvas setup
   stageEl.innerHTML = `<canvas class="tf-canvas" style="width:100%;height:100%;display:block;cursor:grab;"></canvas>`;
@@ -366,12 +708,38 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       return {
         id: 'custom',
         name: state.customExpr,
+        expr: state.customExpr,
         fn,
         points: pts,
         asymptotes: { v: [], h: [] },
       };
     }
     return BASE_FUNCTIONS.find((f) => f.id === state.funcId) || BASE_FUNCTIONS[0];
+  }
+
+  function getCurrentTransformExpr() {
+    if (state.studioTab === 'single') {
+      return SINGLE_MODES[state.modeIdx].toTransformExpr(state.param);
+    }
+    if (state.studioTab === 'combined') {
+      return buildParamTransformExpr(state.combA, state.combB, state.combP, state.combD);
+    }
+    // studioTab === 'algebra'
+    if (state.algSource === 'symbolic') {
+      return state.algSymbolicExpr;
+    }
+    return buildParamTransformExpr(state.algA, state.algB, state.algP, state.algD);
+  }
+
+  function getDerivation() {
+    const f = getActiveFunc();
+    const tExpr = getCurrentTransformExpr();
+    const key = `${f.expr}|||${tExpr}`;
+    if (key !== cachedDerivKey || !cachedDeriv) {
+      cachedDerivKey = key;
+      cachedDeriv = buildAlgebraicDerivation(f.expr, tExpr);
+    }
+    return cachedDeriv;
   }
 
   function resize() {
@@ -425,11 +793,6 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     };
   }
 
-  function clientToMath(clientX, clientY) {
-    const loc = clientToLocalStage(clientX, clientY);
-    return screenToWorld(loc.x, loc.y);
-  }
-
   function evalActiveCurveY(x) {
     const f = getActiveFunc();
     if (state.studioTab === 'single') {
@@ -441,12 +804,20 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       }
       return m.evalY(f.fn, x, state.param);
     }
-    const safeB = Math.abs(state.combB) < 0.05 ? (state.combB >= 0 ? 0.05 : -0.05) : state.combB;
-    return state.combA * f.fn(safeB * x + state.combP) + state.combD;
+    if (state.studioTab === 'combined') {
+      const safeB = Math.abs(state.combB) < 0.05 ? (state.combB >= 0 ? 0.05 : -0.05) : state.combB;
+      return state.combA * f.fn(safeB * x + state.combP) + state.combD;
+    }
+    // algebra tab
+    const deriv = getDerivation();
+    if (!deriv.error && deriv.evalTransformed) {
+      return deriv.evalTransformed(x);
+    }
+    const safeB = Math.abs(state.algB) < 0.05 ? (state.algB >= 0 ? 0.05 : -0.05) : state.algB;
+    return state.algA * f.fn(safeB * x + state.algP) + state.algD;
   }
 
   function isNearActiveCurve(sx, sy, hitRadiusPx = 34) {
-    const { scale } = getGraphMetrics();
     let minD = Infinity;
     for (let dx = -hitRadiusPx; dx <= hitRadiusPx; dx += 4) {
       const sampleX = screenToWorld(sx + dx, sy).x;
@@ -458,6 +829,16 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       if (minD <= hitRadiusPx) return true;
     }
     return minD <= hitRadiusPx;
+  }
+
+  function hitTestCard(sx, sy) {
+    for (const key of ['newCard', 'orig']) {
+      const b = cardBounds[key];
+      if (b && sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h) {
+        return key;
+      }
+    }
+    return null;
   }
 
   function zoomAtLocal(sx, sy, factor) {
@@ -492,14 +873,17 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     state.zoom = DEFAULT_STATE.zoom;
     state.viewCenterX = DEFAULT_STATE.viewCenterX;
     state.viewCenterY = DEFAULT_STATE.viewCenterY;
+    cardPos.orig = null;
+    cardPos.newCard = null;
     draw();
     notifyView();
   }
 
   // Direct Canvas Interaction:
-  // - Drag near curve => transform curve (shift & stretch!)
-  // - Drag empty space => Desmos-style infinite pan!
-  // - Scroll wheel => zoom centered on cursor with auto-adaptive axis scales!
+  // 1) Drag on-canvas equation / derivation cards to reposition cleanly
+  // 2) Drag near curve => transform curve (shift & stretch!)
+  // 3) Drag empty space => Desmos-style infinite pan!
+  // 4) Scroll wheel => zoom centered on cursor with auto-adaptive axis scales!
   let dragging = false;
   let dragStart = null;
   const stageFrameEl = stageEl.closest('.stage-frame');
@@ -507,13 +891,37 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'pen') return; // Handled by InkEngine
     if (e.isPrimary === false || stageFrameEl?.dataset.pinching === '1') return;
+
+    const local = clientToLocalStage(e.clientX, e.clientY);
+
+    // Check draggable callout cards first
+    const hitCard = hitTestCard(local.x, local.y);
+    if (hitCard) {
+      const b = cardBounds[hitCard];
+      dragging = true;
+      canvas.style.cursor = 'grabbing';
+      dragStart = {
+        pointerId: e.pointerId,
+        dragKind: 'card',
+        cardKey: hitCard,
+        localX: local.x,
+        localY: local.y,
+        cardStartX: b.x,
+        cardStartY: b.y,
+      };
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
+      return;
+    }
+
     dragging = true;
     canvas.style.cursor = 'grabbing';
-    const local = clientToLocalStage(e.clientX, e.clientY);
     const startMath = screenToWorld(local.x, local.y);
     const f = getActiveFunc();
 
-    const canDragCurve = state.studioTab === 'combined' || (state.modeIdx >= 0 && state.modeIdx <= 3);
+    const canDragCurve =
+      state.studioTab === 'combined' ||
+      (state.studioTab === 'algebra' && state.algSource === 'params') ||
+      (state.studioTab === 'single' && state.modeIdx >= 0 && state.modeIdx <= 3);
     const nearCurve = canDragCurve && isNearActiveCurve(local.x, local.y, 38);
 
     let dragKind = nearCurve ? 'curve' : 'pan';
@@ -548,6 +956,8 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       param: state.param,
       combP: state.combP,
       combD: state.combD,
+      algP: state.algP,
+      algD: state.algD,
       anchorMode,
       baseYAtGrab,
       u0AtGrab,
@@ -556,14 +966,29 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
   });
 
   canvas.addEventListener('pointermove', (e) => {
-    if (!dragging || !dragStart || e.pointerId !== dragStart.pointerId) return;
+    const local = clientToLocalStage(e.clientX, e.clientY);
+    if (!dragging) {
+      if (e.pointerType !== 'pen') {
+        canvas.style.cursor = hitTestCard(local.x, local.y) ? 'move' : 'grab';
+      }
+      return;
+    }
+    if (!dragStart || e.pointerId !== dragStart.pointerId) return;
     if (stageFrameEl?.dataset.pinching === '1') {
       dragging = false;
       canvas.style.cursor = 'grab';
       return;
     }
 
-    const local = clientToLocalStage(e.clientX, e.clientY);
+    if (dragStart.dragKind === 'card') {
+      const b = cardBounds[dragStart.cardKey];
+      const nx = Math.max(8, Math.min(width - (b?.w || 180) - 8, dragStart.cardStartX + (local.x - dragStart.localX)));
+      const ny = Math.max(8, Math.min(height - (b?.h || 60) - 8, dragStart.cardStartY + (local.y - dragStart.localY)));
+      cardPos[dragStart.cardKey] = { x: nx, y: ny };
+      draw();
+      return;
+    }
+
     if (dragStart.dragKind === 'pan') {
       const { scale } = getGraphMetrics();
       state.viewCenterX = dragStart.viewCenterX - (local.x - dragStart.localX) / scale;
@@ -602,11 +1027,8 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         let nextA;
         if (dragStart.anchorMode === 'exact-x') {
           const sameSide = cur.x * dragStart.mathX > 0;
-          if (!sameSide || Math.abs(cur.x) < 0.08) {
-            nextA = 5.0;
-          } else {
-            nextA = dragStart.u0AtGrab / cur.x;
-          }
+          if (!sameSide || Math.abs(cur.x) < 0.08) nextA = 5.0;
+          else nextA = dragStart.u0AtGrab / cur.x;
         } else {
           const sign = dragStart.mathX >= 0 ? -1 : 1;
           nextA = dragStart.param * Math.pow(2, sign * dxUnits * 0.28);
@@ -614,9 +1036,14 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         state.param = Math.max(0.15, Math.min(5.0, Math.round(nextA * 50) / 50));
         syncSlidersLite();
       }
-    } else {
+    } else if (state.studioTab === 'combined') {
       state.combD = Math.round((dragStart.combD + dyUnits) * 20) / 20;
       state.combP = Math.round((dragStart.combP - dxUnits * state.combB) * 20) / 20;
+      syncSlidersLite();
+    } else if (state.studioTab === 'algebra' && state.algSource === 'params') {
+      state.algD = Math.round((dragStart.algD + dyUnits) * 10) / 10;
+      state.algP = Math.round((dragStart.algP - dxUnits * state.algB) * 10) / 10;
+      state.algSymbolicExpr = buildParamTransformExpr(state.algA, state.algB, state.algP, state.algD);
       syncSlidersLite();
     }
   });
@@ -644,6 +1071,8 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
   canvas.addEventListener('dblclick', () => {
     resetCameraView();
   });
+
+  // ---------- Canvas Drawing Helpers ----------
 
   function plotCurve(evalFn, color, lineWidth, dashed = false, xMin = -12, xMax = 12, yMin = -10, yMax = 10, toX, toY) {
     ctx.save();
@@ -704,6 +1133,494 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     ctx.restore();
   }
 
+  /**
+   * Finds a visible point on `evalFn` closest to the target card's edge (and not inside the card box)
+   * so the leader line always points crisply onto the curve just like a Pearson Edexcel textbook diagram!
+   */
+  function findCurveAnchorForBox(evalFn, box, xMin, xMax, yMin, yMax, toX, toY, avoidPt = null) {
+    const targetX = box.x + box.w * 0.5;
+    const targetY = box.y + box.h * 0.5;
+    const padX = 28;
+    const padY = 34;
+    let best = null;
+    let bestScore = Infinity;
+
+    const samples = 96;
+    for (let i = 4; i <= samples - 4; i++) {
+      const wx = xMin + (xMax - xMin) * (i / samples);
+      const wy = evalFn(wx);
+      if (!Number.isFinite(wy) || wy < yMin || wy > yMax) continue;
+      const sx = toX(wx);
+      const sy = toY(wy);
+      if (sx < padX || sx > width - padX || sy < padY || sy > height - padY) continue;
+      // Avoid picking a dot buried inside the card itself
+      const inBox = sx >= box.x - 10 && sx <= box.x + box.w + 10 && sy >= box.y - 10 && sy <= box.y + box.h + 10;
+      if (inBox) continue;
+      // Avoid top-left legend region
+      if (sx < 230 && sy < 110) continue;
+
+      let score = Math.hypot(sx - targetX, sy - targetY);
+      if (avoidPt && Math.hypot(sx - avoidPt.x, sy - avoidPt.y) < 38) {
+        score += 180;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x: sx, y: sy };
+      }
+    }
+    return best;
+  }
+
+  function drawLeaderLine(box, anchorPt, color, dashed = false) {
+    if (!anchorPt) return;
+    // Choose nearest anchor side on the card box
+    const cx = box.x + box.w * 0.5;
+    const cy = box.y + box.h * 0.5;
+    let sx = cx;
+    let sy = cy;
+    if (anchorPt.x < box.x) {
+      sx = box.x;
+      sy = Math.max(box.y + 14, Math.min(box.y + box.h - 14, anchorPt.y));
+    } else if (anchorPt.x > box.x + box.w) {
+      sx = box.x + box.w;
+      sy = Math.max(box.y + 14, Math.min(box.y + box.h - 14, anchorPt.y));
+    } else if (anchorPt.y < box.y) {
+      sy = box.y;
+      sx = Math.max(box.x + 18, Math.min(box.x + box.w - 18, anchorPt.x));
+    } else {
+      sy = box.y + box.h;
+      sx = Math.max(box.x + 18, Math.min(box.x + box.w - 18, anchorPt.x));
+    }
+
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.7;
+    if (dashed) ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(anchorPt.x, anchorPt.y);
+    ctx.stroke();
+
+    // Small target dot right on the curve
+    ctx.setLineDash([]);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(anchorPt.x, anchorPt.y, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = getPalette().bg;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Draws a crisp mathematical column vector (dx / dy) with tall curved parentheses on Canvas.
+   * Returns total horizontal width consumed.
+   */
+  function drawCanvasColumnVector(x, centerY, dxStr, dyStr, color, fontSize = 11.5) {
+    ctx.save();
+    ctx.font = `700 ${fontSize}px "Times New Roman", Georgia, serif`;
+    const wTop = ctx.measureText(dxStr).width;
+    const wBot = ctx.measureText(dyStr).width;
+    const innerW = Math.max(wTop, wBot, 12);
+    const totalW = innerW + 14;
+    const halfH = fontSize * 1.08;
+
+    // Left curved parenthesis
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.moveTo(x + 5, centerY - halfH);
+    ctx.quadraticCurveTo(x + 0.5, centerY, x + 5, centerY + halfH);
+    ctx.stroke();
+
+    // Right curved parenthesis
+    ctx.beginPath();
+    ctx.moveTo(x + totalW - 5, centerY - halfH);
+    ctx.quadraticCurveTo(x + totalW - 0.5, centerY, x + totalW - 5, centerY + halfH);
+    ctx.stroke();
+
+    // Numbers stacked cleanly
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(dxStr, x + totalW * 0.5, centerY - fontSize * 0.52);
+    ctx.fillText(dyStr, x + totalW * 0.5, centerY + fontSize * 0.56);
+    ctx.restore();
+    return totalW;
+  }
+
+  /**
+   * Measures & renders multi-segment math text with color-highlighted substitution arguments!
+   */
+  function measureSegments(segments, font) {
+    ctx.save();
+    ctx.font = font;
+    let w = 0;
+    for (const seg of segments) w += ctx.measureText(seg.text).width;
+    ctx.restore();
+    return w;
+  }
+
+  function drawSegments(segments, x, y, font, baseColor, pal) {
+    ctx.save();
+    ctx.font = font;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    let curX = x;
+    for (const seg of segments) {
+      const tw = ctx.measureText(seg.text).width;
+      if (seg.highlight === 'sub') {
+        // Soft accent pill behind the substituted expression e.g. (2x) or (x + 1)
+        ctx.fillStyle = pal.primary;
+        ctx.globalAlpha = 0.14;
+        ctx.beginPath();
+        ctx.roundRect(curX - 2, y - 9, tw + 4, 18, 4);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = pal.primary;
+        ctx.fillText(seg.text, curX, y);
+      } else if (seg.highlight === 'bracket') {
+        ctx.fillStyle = pal.warning;
+        ctx.fillText(seg.text, curX, y);
+      } else {
+        ctx.fillStyle = baseColor;
+        ctx.fillText(seg.text, curX, y);
+      }
+      curX += tw;
+    }
+    ctx.restore();
+    return curX;
+  }
+
+  /**
+   * Draws the Original Curve Equation Card + Transformed Curve Algebraic Derivation Card
+   * right on the graph with crisp leader lines (and drag support)!
+   */
+  function drawAlgebraicCalloutCards(f, deriv, evalNewFn, pal, en, xMin, xMax, yMin, yMax, toX, toY, legendBottomY) {
+    const compact = width < 640;
+    const eqFont = compact
+      ? '700 12.5px "Times New Roman", Georgia, serif'
+      : '700 14px "Times New Roman", Georgia, serif';
+    const subFont = compact
+      ? '600 11px "Times New Roman", Georgia, serif'
+      : '600 12px "Times New Roman", Georgia, serif';
+    const tagFont = '700 10px -apple-system, "PingFang SC", sans-serif';
+
+    // ----- 1. Original Function Card (y = f(x) = ...) -----
+    const origHeader = en ? 'Original f(x)' : '原函数 f(x)';
+    const origLine1 = `y = f(x) = ${deriv.origFormula || f.name}`;
+    const origLine2 = deriv.origExpanded ? `= ${deriv.origExpanded}` : null;
+
+    ctx.save();
+    ctx.font = eqFont;
+    const origW1 = ctx.measureText(origLine1).width;
+    ctx.font = subFont;
+    const origW2 = origLine2 ? ctx.measureText(origLine2).width : 0;
+    const origCardW = Math.min(width * 0.44, Math.max(150, Math.max(origW1, origW2) + 28));
+    const origCardH = origLine2 ? 64 : 46;
+
+    const defaultOrigX = 14;
+    const defaultOrigY = Math.min(height - origCardH - 54, Math.max(legendBottomY + 14, height * 0.62));
+    const ox = cardPos.orig ? Math.max(8, Math.min(width - origCardW - 8, cardPos.orig.x)) : defaultOrigX;
+    const oy = cardPos.orig ? Math.max(8, Math.min(height - origCardH - 8, cardPos.orig.y)) : defaultOrigY;
+    const origBox = { x: ox, y: oy, w: origCardW, h: origCardH };
+    cardBounds.orig = origBox;
+
+    // Leader line to original curve
+    const origAnchor = findCurveAnchorForBox(f.fn, origBox, xMin, xMax, yMin, yMax, toX, toY);
+    drawLeaderLine(origBox, origAnchor, pal.origCurve, true);
+
+    // Draw original card
+    ctx.beginPath();
+    ctx.roundRect(origBox.x, origBox.y, origBox.w, origBox.h, 10);
+    ctx.fillStyle = pal.card;
+    ctx.globalAlpha = 0.94;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = pal.origCurve;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.font = tagFont;
+    ctx.fillStyle = pal.muted;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(origHeader, origBox.x + 12, origBox.y + 8);
+
+    ctx.font = eqFont;
+    ctx.fillStyle = pal.text;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(origLine1, origBox.x + 12, origBox.y + 31);
+
+    if (origLine2) {
+      ctx.font = subFont;
+      ctx.fillStyle = pal.muted;
+      ctx.fillText(origLine2, origBox.x + 28, origBox.y + 50);
+    }
+    ctx.restore();
+
+    // ----- 2. New Curve Algebraic Derivation Card -----
+    if (deriv.error || !deriv.steps.length) {
+      cardBounds.newCard = null;
+      return;
+    }
+
+    const newHeader = en
+      ? 'Transformed Curve · Algebraic Derivation'
+      : '新函数 · 代数变形过程（可拖动）';
+
+    // Determine optional A-Level footer lines inside card (auto-wrapped so nothing ever clips!)
+    let alevelFooterLines = [];
+    let alevelFooterRaw = '';
+    if (state.studioTab === 'single') {
+      const tb = buildSingleTextbookSpec(state.modeIdx, state.param, en);
+      alevelFooterRaw = tb.canvasSpec.vec
+        ? `${tb.canvasSpec.line1BeforeVec}(${tb.canvasSpec.vec[0]}, ${tb.canvasSpec.vec[1]}) · ${tb.canvasSpec.line2}`
+        : `${tb.canvasSpec.line1BeforeVec}`;
+    } else if (state.studioTab === 'combined') {
+      const dsc = buildParamAlevelDescription(state.combA, state.combB, state.combP, state.combD, state.combOrder, en);
+      alevelFooterRaw = dsc.plainSteps.join('  →  ');
+    } else if (state.studioTab === 'algebra' && state.algSource === 'params') {
+      const dsc = buildParamAlevelDescription(state.algA, state.algB, state.algP, state.algD, 'shift-first', en);
+      alevelFooterRaw = dsc.plainSteps.join('  →  ');
+    }
+
+    const rowHeight = compact ? 23 : 26;
+    const maxCardW = Math.min(compact ? width - 28 : 440, width * 0.56);
+
+    ctx.save();
+    let neededW = 210;
+    const preparedSteps = deriv.steps.map((st) => {
+      const tagStr = en ? st.tag.en : st.tag.bi;
+      ctx.font = tagFont;
+      const tagW = ctx.measureText(tagStr).width + 12;
+      ctx.font = eqFont;
+      const prefixStr = st.isFinal && st.prefix === '=' ? 'y =' : st.prefix;
+      const prefW = ctx.measureText(prefixStr + ' ').width;
+      const segW = measureSegments(st.segments, eqFont);
+      neededW = Math.max(neededW, tagW + prefW + segW + 34);
+      return { ...st, tagStr, tagW, prefixStr, prefW };
+    });
+
+    const footerFont = '600 11px -apple-system, "PingFang SC", sans-serif';
+    if (alevelFooterRaw) {
+      ctx.font = footerFont;
+      const fw = ctx.measureText(`✓ ${alevelFooterRaw}`).width + 26;
+      neededW = Math.max(neededW, Math.min(fw, maxCardW));
+    }
+
+    const cardW = Math.min(maxCardW, neededW);
+
+    // Wrap footer text cleanly across 1-3 lines within cardW - 24
+    if (alevelFooterRaw) {
+      ctx.font = footerFont;
+      const maxFooterW = cardW - 24;
+      const fullText = `✓ ${alevelFooterRaw}`;
+      if (ctx.measureText(fullText).width <= maxFooterW) {
+        alevelFooterLines = [fullText];
+      } else {
+        const words = fullText.split(' ');
+        let cur = '';
+        for (const w of words) {
+          const cand = cur ? `${cur} ${w}` : w;
+          if (ctx.measureText(cand).width <= maxFooterW || !cur) {
+            cur = cand;
+          } else {
+            alevelFooterLines.push(cur);
+            cur = w;
+          }
+        }
+        if (cur) alevelFooterLines.push(cur);
+      }
+    }
+
+    const footerLineH = 15;
+    const footerH = alevelFooterLines.length ? (alevelFooterLines.length * footerLineH + 10) : 0;
+    const cardH = 30 + preparedSteps.length * rowHeight + 12 + footerH;
+
+    const defaultNewX = Math.max(14, width - cardW - 16);
+    const defaultNewY = 14;
+    const nx = cardPos.newCard ? Math.max(8, Math.min(width - cardW - 8, cardPos.newCard.x)) : defaultNewX;
+    const ny = cardPos.newCard ? Math.max(8, Math.min(height - cardH - 8, cardPos.newCard.y)) : defaultNewY;
+    const newBox = { x: nx, y: ny, w: cardW, h: cardH };
+    cardBounds.newCard = newBox;
+
+    // Leader line straight to transformed curve
+    const newAnchor = findCurveAnchorForBox(evalNewFn, newBox, xMin, xMax, yMin, yMax, toX, toY, origAnchor);
+    drawLeaderLine(newBox, newAnchor, pal.danger, false);
+
+    // Card frame with subtle accent left bar
+    ctx.beginPath();
+    ctx.roundRect(newBox.x, newBox.y, newBox.w, newBox.h, 12);
+    ctx.fillStyle = pal.card;
+    ctx.globalAlpha = 0.95;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = pal.danger;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Header
+    ctx.font = tagFont;
+    ctx.fillStyle = pal.danger;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(newHeader, newBox.x + 12, newBox.y + 9);
+
+    // Subtle divider
+    ctx.strokeStyle = pal.cardBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(newBox.x + 10, newBox.y + 25);
+    ctx.lineTo(newBox.x + newBox.w - 10, newBox.y + 25);
+    ctx.stroke();
+
+    // Clip inner content cleanly so extraordinarily long custom formulas never overflow border
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(newBox.x + 4, newBox.y + 26, newBox.w - 8, newBox.h - 30);
+    ctx.clip();
+
+    preparedSteps.forEach((st, idx) => {
+      const cy = newBox.y + 30 + idx * rowHeight + rowHeight * 0.5;
+      const rx = newBox.x + 12;
+
+      if (st.isFinal) {
+        ctx.fillStyle = pal.danger;
+        ctx.globalAlpha = 0.10;
+        ctx.beginPath();
+        ctx.roundRect(newBox.x + 8, cy - rowHeight * 0.45, newBox.w - 16, rowHeight * 0.92, 6);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      // Step badge pill
+      ctx.fillStyle = st.isFinal ? pal.danger : pal.cardBorder;
+      ctx.globalAlpha = st.isFinal ? 0.18 : 0.65;
+      ctx.beginPath();
+      ctx.roundRect(rx, cy - 8, st.tagW, 16, 4);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.font = tagFont;
+      ctx.fillStyle = st.isFinal ? pal.danger : pal.muted;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(st.tagStr, rx + 6, cy + 0.5);
+
+      // Math prefix (`y =` or `=`)
+      const eqX = rx + st.tagW + 8;
+      ctx.font = eqFont;
+      ctx.fillStyle = st.isFinal ? pal.danger : pal.muted;
+      ctx.fillText(st.prefixStr, eqX, cy);
+
+      // Math segments (with substitution highlights!)
+      drawSegments(
+        st.segments,
+        eqX + st.prefW,
+        cy,
+        eqFont,
+        st.isFinal ? pal.danger : pal.text,
+        pal
+      );
+    });
+
+    if (alevelFooterLines.length) {
+      const startFy = newBox.y + 30 + preparedSteps.length * rowHeight + 12;
+      ctx.font = footerFont;
+      ctx.fillStyle = pal.success;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      alevelFooterLines.forEach((line, i) => {
+        ctx.fillText(line, newBox.x + 12, startFy + i * footerLineH);
+      });
+    }
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  /**
+   * Draws an authentic Pearson Edexcel textbook callout box (with curved-parenthesis column vector!)
+   * on the top-right when in Single Mode with `showTextbookOnGraph` enabled (and Algebra cards off).
+   */
+  function drawTextbookCalloutCard(evalNewFn, pal, en, xMin, xMax, yMin, yMax, toX, toY) {
+    const spec = buildSingleTextbookSpec(state.modeIdx, state.param, en).canvasSpec;
+    const compact = width < 640;
+    const bodyFont = compact
+      ? '600 11.5px "Times New Roman", Georgia, serif'
+      : '600 13px "Times New Roman", Georgia, serif';
+    const titleFont = '700 10px -apple-system, "PingFang SC", sans-serif';
+
+    ctx.save();
+    ctx.font = bodyFont;
+    const eqW = ctx.measureText(spec.eq + ' ').width;
+    const beforeW = ctx.measureText(spec.line1BeforeVec).width;
+    const vecW = spec.vec ? 34 : 0;
+    const afterW = ctx.measureText(spec.line1AfterVec).width;
+    const line1W = eqW + beforeW + vecW + afterW;
+    const line2W = ctx.measureText(spec.line2).width;
+
+    const cardW = Math.min(width - 28, Math.max(210, Math.max(line1W, line2W) + 28));
+    const cardH = spec.vec ? 76 : 68;
+    const nx = cardPos.newCard ? Math.max(8, Math.min(width - cardW - 8, cardPos.newCard.x)) : Math.max(14, width - cardW - 16);
+    const ny = cardPos.newCard ? Math.max(8, Math.min(height - cardH - 8, cardPos.newCard.y)) : 14;
+    const box = { x: nx, y: ny, w: cardW, h: cardH };
+    cardBounds.orig = null;
+    cardBounds.newCard = box;
+
+    const anchorPt = findCurveAnchorForBox(evalNewFn, box, xMin, xMax, yMin, yMax, toX, toY);
+    drawLeaderLine(box, anchorPt, pal.danger, false);
+
+    ctx.beginPath();
+    ctx.roundRect(box.x, box.y, box.w, box.h, 11);
+    ctx.fillStyle = pal.card;
+    ctx.globalAlpha = 0.94;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = pal.danger;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Header
+    ctx.font = titleFont;
+    ctx.fillStyle = pal.danger;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(spec.title, box.x + 12, box.y + 8);
+
+    // Line 1 (with optional true column vector!)
+    const l1Y = box.y + (spec.vec ? 36 : 33);
+    let curX = box.x + 12;
+    ctx.font = `700 ${compact ? 11.5 : 13}px "Times New Roman", Georgia, serif`;
+    ctx.fillStyle = pal.danger;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(spec.eq, curX, l1Y);
+    curX += ctx.measureText(spec.eq + ' ').width;
+
+    ctx.font = bodyFont;
+    ctx.fillStyle = pal.text;
+    ctx.fillText(spec.line1BeforeVec, curX, l1Y);
+    curX += ctx.measureText(spec.line1BeforeVec).width;
+
+    if (spec.vec) {
+      curX += drawCanvasColumnVector(curX, l1Y, spec.vec[0], spec.vec[1], pal.primary, compact ? 10.5 : 11.5);
+    }
+    if (spec.line1AfterVec) {
+      ctx.fillStyle = pal.text;
+      ctx.fillText(spec.line1AfterVec, curX + 2, l1Y);
+    }
+
+    // Line 2
+    ctx.font = bodyFont;
+    ctx.fillStyle = pal.muted;
+    ctx.fillText(spec.line2, box.x + 12, box.y + box.h - 14);
+    ctx.restore();
+  }
+
   function draw() {
     if (!width || !height) return;
     const pal = getPalette();
@@ -729,7 +1646,6 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     const { major: majorStep, subDivs } = computeNiceStep(scale);
     const minorStep = majorStep / subDivs;
 
-    // Minor sub-grid
     ctx.save();
     ctx.strokeStyle = pal.grid;
     ctx.lineWidth = 1;
@@ -751,7 +1667,6 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     }
     ctx.stroke();
 
-    // Major grid
     ctx.globalAlpha = 1;
     ctx.lineWidth = 1.15;
     const gxStart = Math.floor(xRangeMin / majorStep);
@@ -779,7 +1694,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       ctx.fillRect(ox - 6, 0, 12, height);
     }
 
-    // Coordinate Axes (only drawn when visible in infinite window)
+    // Coordinate Axes
     ctx.strokeStyle = pal.axis;
     ctx.fillStyle = pal.axis;
     ctx.lineWidth = 1.8;
@@ -860,18 +1775,17 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
 
     let legendNewText = '';
     let legendMidText = '';
+    let evalNewCurveFn = (x) => evalActiveCurveY(x);
 
     if (state.studioTab === 'single') {
       const m = SINGLE_MODES[state.modeIdx];
       legendNewText = m.badge(state.param);
 
-      // Mapped asymptotes
       const newAs = m.mapAsym(f.asymptotes, state.param);
       if (newAs.v.length || newAs.h.length) {
         drawAsymptotes(newAs, pal.danger, toX, toY, width, height);
       }
 
-      // Transformed curve
       if (state.modeIdx === 5) {
         ctx.save();
         ctx.strokeStyle = pal.danger;
@@ -901,7 +1815,8 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         ctx.stroke();
         ctx.restore();
       } else {
-        plotCurve((x) => m.evalY(f.fn, x, state.param), pal.danger, 3.4, false, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
+        evalNewCurveFn = (x) => m.evalY(f.fn, x, state.param);
+        plotCurve(evalNewCurveFn, pal.danger, 3.4, false, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
       }
 
       // Key points + invariant glow + displacement arrow
@@ -910,11 +1825,9 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         const oxp = toX(pt.x), oyp = toY(pt.y);
         const nxp = toX(np.x), nyp = toY(np.y);
 
-        // Ghost original point
         ctx.fillStyle = pal.origCurve;
         ctx.beginPath(); ctx.arc(oxp, oyp, 4, 0, Math.PI * 2); ctx.fill();
 
-        // Displacement arrow on primary vertex
         const dist = Math.hypot(nxp - oxp, nyp - oyp);
         if (pt.isVertex && dist > 14) {
           const ang = Math.atan2(nyp - oyp, nxp - oxp);
@@ -933,14 +1846,12 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
           ctx.restore();
         }
 
-        // Transformed dot
         ctx.save();
         ctx.fillStyle = np.pinned ? pal.success : pal.danger;
         ctx.strokeStyle = pal.bg;
         ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(nxp, nyp, np.pinned ? 6.5 : 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
-        // Coordinate label with crisp background halo so it never clashes with curves/axes
         const coordStr = `(${fmt(np.x)}, ${fmt(np.y)})`;
         ctx.font = '700 12px "Times New Roman", serif';
         const tw = ctx.measureText(coordStr).width;
@@ -957,19 +1868,16 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         ctx.fillText(coordStr, lx, ly);
         ctx.restore();
       });
-    } else {
-      // Combined Transformation: y = a * f(b*x + p) + d
+    } else if (state.studioTab === 'combined') {
       const { combA: a, combB: b, combP: p, combD: d } = state;
       const safeB = Math.abs(b) < 0.05 ? (b >= 0 ? 0.05 : -0.05) : b;
 
-      // Format equation string cleanly
       const pSign = p >= 0 ? `+ ${fmt(p)}` : `− ${fmt(Math.abs(p))}`;
       const dSign = d === 0 ? '' : (d > 0 ? ` + ${fmt(d)}` : ` − ${fmt(Math.abs(d))}`);
       const aPrefix = a === 1 ? '' : (a === -1 ? '−' : `${fmt(a)}·`);
       const bStr = safeB === 1 ? 'x' : (safeB === -1 ? '−x' : `${fmt(safeB)}x`);
       legendNewText = `y = ${aPrefix}f(${bStr} ${p === 0 ? '' : pSign})${dSign}`.replace('(x )', '(x)');
 
-      // Intermediate step curve (blue dashed)
       if (state.showIntermediate) {
         if (state.combOrder === 'shift-first') {
           legendMidText = `Step 1: y = f(x ${pSign})`;
@@ -980,7 +1888,6 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         }
       }
 
-      // Asymptotes for combined
       const combAs = {
         v: f.asymptotes.v.map((xv) => (xv - p) / safeB),
         h: f.asymptotes.h.map((yh) => a * yh + d),
@@ -989,10 +1896,9 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         drawAsymptotes(combAs, pal.danger, toX, toY, width, height);
       }
 
-      // Final curve
-      plotCurve((x) => a * f.fn(safeB * x + p) + d, pal.danger, 3.4, false, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
+      evalNewCurveFn = (x) => a * f.fn(safeB * x + p) + d;
+      plotCurve(evalNewCurveFn, pal.danger, 3.4, false, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
 
-      // Map keypoints
       f.points.forEach((pt) => {
         const nx = (pt.x - p) / safeB;
         const ny = a * pt.y + d;
@@ -1022,11 +1928,51 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         ctx.fillText(coordStr, lx, ly);
         ctx.restore();
       });
+    } else {
+      // Algebraic Derivation Mode ('algebra')
+      const deriv = getDerivation();
+      legendNewText = deriv.error ? `y = ${state.algSymbolicExpr}` : `y = ${deriv.notation}`;
+
+      if (state.algSource === 'params') {
+        const safeB = Math.abs(state.algB) < 0.05 ? (state.algB >= 0 ? 0.05 : -0.05) : state.algB;
+        const algAs = {
+          v: f.asymptotes.v.map((xv) => (xv - state.algP) / safeB),
+          h: f.asymptotes.h.map((yh) => state.algA * yh + state.algD),
+        };
+        if (algAs.v.length || algAs.h.length) {
+          drawAsymptotes(algAs, pal.danger, toX, toY, width, height);
+        }
+      }
+
+      if (!deriv.error && deriv.evalTransformed) {
+        evalNewCurveFn = deriv.evalTransformed;
+        plotCurve(evalNewCurveFn, pal.danger, 3.4, false, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
+      }
+
+      // Show original & mapped keypoints when parameter-driven
+      if (state.algSource === 'params') {
+        const safeB = Math.abs(state.algB) < 0.05 ? (state.algB >= 0 ? 0.05 : -0.05) : state.algB;
+        f.points.forEach((pt) => {
+          const nx = (pt.x - state.algP) / safeB;
+          const ny = state.algA * pt.y + state.algD;
+          const nxp = toX(nx), nyp = toY(ny);
+          ctx.fillStyle = pal.origCurve;
+          ctx.beginPath(); ctx.arc(toX(pt.x), toY(pt.y), 3.6, 0, Math.PI * 2); ctx.fill();
+
+          ctx.fillStyle = pal.danger;
+          ctx.strokeStyle = pal.bg;
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(nxp, nyp, 5.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        });
+      }
     }
 
-    // Crisp Legend Pill drawn directly on Canvas (included in PNG & Zero-Popup recordings!)
+    // Crisp Legend Pill drawn directly on Canvas (top-left)
     ctx.save();
-    const origStr = `f(x) = ${f.name}`;
+    const prettyOrigName = state.funcId === 'custom'
+      ? (getDerivation().origFormula || f.name)
+      : f.name;
+    const origStr = `f(x) = ${prettyOrigName}`;
     const lines = [
       { label: origStr, color: pal.origCurve, dashed: true },
       ...(legendMidText ? [{ label: legendMidText, color: pal.intermediateCurve, dashed: true }] : []),
@@ -1035,7 +1981,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     ctx.font = '700 13px "Times New Roman", -apple-system, serif';
     let maxW = 0;
     lines.forEach((l) => { maxW = Math.max(maxW, ctx.measureText(l.label).width); });
-    const boxW = maxW + 52;
+    const boxW = Math.min(width * 0.44, maxW + 52);
     const boxH = lines.length * 22 + 16;
 
     ctx.beginPath();
@@ -1063,18 +2009,30 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       ctx.fillText(l.label, 52, ly);
     });
 
-    // Subtle hint tucked cleanly beneath top-left legend (never touches y-axis, zoom pill, or ink dock!)
+    const legendBottomY = 14 + boxH + 18;
     ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
     ctx.fillStyle = pal.muted;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     const hintText = width < 720
-      ? (en ? 'Drag curve · Drag bg pan · Pinch zoom' : '拖曲线变换 · 拖空白平移 · 双指/滚轮缩放')
+      ? (en ? 'Drag curve/cards · Pan bg · Pinch zoom' : '拖曲线/卡片 · 拖空白平移 · 双指缩放')
       : (en
-        ? 'Drag curve to shift/stretch · Drag blank space to pan · Wheel/Pinch zoom'
-        : '拖曲线平移/伸缩 ｜ 拖空白无限平移 ｜ 滚轮/双指缩放');
+        ? 'Drag curve to transform · Drag cards to move · Drag blank space to pan · Wheel/Pinch zoom'
+        : '拖曲线变换 ｜ 拖标注卡移动 ｜ 拖空白无限平移 ｜ 滚轮/双指缩放');
     ctx.fillText(hintText, 16, 14 + boxH + 7);
     ctx.restore();
+
+    // On-Canvas Pedagogical Callouts (Algebraic Derivation Cards OR Edexcel Textbook Callout)
+    const shouldShowAlgebraCards = state.studioTab === 'algebra' || state.showAlgebraOnGraph;
+    if (shouldShowAlgebraCards) {
+      const deriv = getDerivation();
+      drawAlgebraicCalloutCards(f, deriv, evalNewCurveFn, pal, en, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY, legendBottomY);
+    } else if (state.studioTab === 'single' && state.showTextbookOnGraph) {
+      drawTextbookCalloutCard(evalNewCurveFn, pal, en, xRangeMin, xRangeMax, yRangeMin, yRangeMax, toX, toY);
+    } else {
+      cardBounds.orig = null;
+      cardBounds.newCard = null;
+    }
   }
 
   function animateTo(val) {
@@ -1117,6 +2075,90 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     rafId = requestAnimationFrame(loop);
   }
 
+  function renderSegmentsHtml(segments) {
+    return segments.map((s) => {
+      const t = escapeHtml(s.text);
+      if (s.highlight === 'sub') return `<span class="alg-sub-hl">${t}</span>`;
+      if (s.highlight === 'bracket') return `<span class="alg-brk-hl">${t}</span>`;
+      return t;
+    }).join('');
+  }
+
+  function updateAlgebraPanel() {
+    const en = getLang() === 'en';
+    const box = controlsEl.querySelector('#tf-alg-steps-box');
+    const alevelBox = controlsEl.querySelector('#tf-alg-alevel-box');
+    const symIn = controlsEl.querySelector('#tf-alg-sym-input');
+    const symErr = controlsEl.querySelector('#tf-alg-sym-err');
+    const deriv = getDerivation();
+
+    if (symIn && state.algSource === 'params' && document.activeElement !== symIn) {
+      symIn.value = state.algSymbolicExpr;
+    }
+
+    if (symErr) {
+      if (deriv.error) {
+        symErr.style.color = 'var(--danger)';
+        symErr.textContent = `⚠️ ${deriv.error}`;
+      } else if (!deriv.hasFCall) {
+        symErr.style.color = 'var(--warning)';
+        symErr.textContent = en
+          ? 'Tip: include f(...) like f(2x) or 2f(x+1)+3 to see composite substitution.'
+          : '提示：输入包含 f(...) 的式子（如 f(2x)、2f(x+1)+3）即可展示完整代入变形过程。';
+      } else {
+        symErr.style.color = 'var(--success)';
+        symErr.textContent = en
+          ? `✓ Live symbolic substitution active (${deriv.steps.length} steps)`
+          : `✓ 实时符号代入与展开已就绪（共 ${deriv.steps.length} 步）`;
+      }
+    }
+
+    if (box) {
+      if (deriv.error) {
+        box.innerHTML = `<div style="color:var(--danger);font-size:12px;">⚠️ ${escapeHtml(deriv.error)}</div>`;
+      } else {
+        box.innerHTML = `
+          <div class="alg-orig-line">
+            <span class="alg-step-pill orig">${en ? 'Original' : '原函数'}</span>
+            <span class="alg-math-text">f(x) = ${escapeHtml(deriv.origFormula)}</span>
+          </div>
+          ${deriv.steps.map((st) => {
+            const pref = st.isFinal && st.prefix === '=' ? 'y =' : st.prefix;
+            return `
+              <div class="alg-step-row ${st.isFinal ? 'final' : ''}">
+                <span class="alg-step-pill ${st.isFinal ? 'final' : ''}">${escapeHtml(en ? st.tag.en : st.tag.bi)}</span>
+                <span class="alg-math-text"><span class="alg-eq-sign">${escapeHtml(pref)}</span> ${renderSegmentsHtml(st.segments)}</span>
+              </div>
+            `;
+          }).join('')}
+        `;
+      }
+    }
+
+    if (alevelBox) {
+      if (state.algSource === 'params') {
+        const dsc = buildParamAlevelDescription(state.algA, state.algB, state.algP, state.algD, 'shift-first', en);
+        alevelBox.innerHTML = `
+          <div class="tb-heading">${en ? 'A-Level Geometric Description' : 'A-Level 课本几何术语描述'}</div>
+          <ol class="tb-step-list">
+            ${dsc.htmlSteps.map((line) => `<li>${line}</li>`).join('')}
+          </ol>
+        `;
+      } else {
+        alevelBox.innerHTML = en
+          ? `<div class="tb-heading">Free Symbolic Form</div><div>Showing direct algebraic substitution for <b>y = ${escapeHtml(deriv.notation || state.algSymbolicExpr)}</b>. Adjust any slider below to switch back to standard A-Level parameter form.</div>`
+          : `<div class="tb-heading">自由符号变换模式</div><div>当前展示任意变换式 <b>y = ${escapeHtml(deriv.notation || state.algSymbolicExpr)}</b> 的完整代入与代数变形过程；拖动下方任意参数滑块即可切回标准 A-Level 参数模式。</div>`;
+      }
+    }
+
+    // Sync active highlight on quick-form chips
+    const normSym = state.algSymbolicExpr.replace(/\s+/g, '');
+    controlsEl.querySelectorAll('[data-algquick]').forEach((btn) => {
+      const qf = ALGEBRA_QUICK_FORMS[parseInt(btn.dataset.algquick, 10)];
+      if (qf) btn.classList.toggle('active', normSym === qf.expr.replace(/\s+/g, ''));
+    });
+  }
+
   function syncSlidersLite() {
     if (state.studioTab === 'single') {
       const sl = controlsEl.querySelector('#tf-param-range');
@@ -1128,7 +2170,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       }
       if (num) num.value = fmt(state.param);
       updateSingleTableAndMS();
-    } else {
+    } else if (state.studioTab === 'combined') {
       const map = [
         ['#tf-comb-a', '#tf-comb-a-num', state.combA],
         ['#tf-comb-b', '#tf-comb-b-num', state.combB],
@@ -1142,6 +2184,20 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         if (n) n.value = fmt(val);
       });
       updateCombinedReadout();
+    } else {
+      const map = [
+        ['#tf-alg-a', '#tf-alg-a-num', state.algA],
+        ['#tf-alg-b', '#tf-alg-b-num', state.algB],
+        ['#tf-alg-p', '#tf-alg-p-num', state.algP],
+        ['#tf-alg-d', '#tf-alg-d-num', state.algD],
+      ];
+      map.forEach(([rId, nId, val]) => {
+        const r = controlsEl.querySelector(rId);
+        const n = controlsEl.querySelector(nId);
+        if (r) r.value = String(val);
+        if (n) n.value = fmt(val);
+      });
+      updateAlgebraPanel();
     }
     draw();
   }
@@ -1162,8 +2218,14 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         </tr>`;
       }).join('');
     }
+    const tb = buildSingleTextbookSpec(state.modeIdx, state.param, en);
     const msBox = controlsEl.querySelector('#tf-ms-box');
-    if (msBox) msBox.innerHTML = m.ms(state.param, en);
+    if (msBox) {
+      msBox.innerHTML = `
+        <div class="tb-general">${tb.generalHtml}</div>
+        <div class="tb-live">${tb.liveHtml}</div>
+      `;
+    }
   }
 
   function updateCombinedReadout() {
@@ -1171,18 +2233,20 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     const box = controlsEl.querySelector('#tf-comb-steps');
     if (!box) return;
     const { combA: a, combB: b, combP: p, combD: d } = state;
-    const safeB = Math.abs(b) < 0.05 ? 0.05 : b;
-    const shiftIfStretchFirst = -p / safeB;
-
-    if (state.combOrder === 'shift-first') {
-      box.innerHTML = en
-        ? `<b>Order 1 (Shift → Stretch, works directly on f(bx + p)):</b><br>1) Translate horizontally by <b>(${fmt(-p)}, 0)</b><br>2) Stretch parallel to x-axis SF <b>${fmt(1 / safeB)}</b><br>3) Vertical stretch SF <b>${fmt(a)}</b> & translate <b>(0, ${fmt(d)})</b>`
-        : `<b>顺序 1（先平移 → 后伸缩，直接读 f(bx + p)）：</b><br>① 先水平平移 <b>(${fmt(-p)}, 0)</b> → 蓝虚线<br>② 再水平伸缩 SF = <b>${fmt(1 / safeB)}</b><br>③ 纵向伸缩 <b>${fmt(a)}</b> 倍 + 垂直平移 <b>${fmt(d)}</b>`;
-    } else {
-      box.innerHTML = en
-        ? `<b>Order 2 (Stretch → Shift, MUST factor f(b(x + p/b))!):</b><br>1) Stretch parallel to x-axis SF <b>${fmt(1 / safeB)}</b> → Blue dashed<br>2) Translate horizontally by <b>(${fmt(shiftIfStretchFirst)}, 0)</b> (NOT ${fmt(-p)}!)<br>3) Vertical stretch SF <b>${fmt(a)}</b> & translate <b>(0, ${fmt(d)})</b>`
-        : `<b>顺序 2（先伸缩 → 后平移，必须提取公因式 f(b(x + p/b))！）：</b><br>① 先水平伸缩 SF = <b>${fmt(1 / safeB)}</b> → 蓝虚线<br>② 再水平平移 <b>(${fmt(shiftIfStretchFirst)}, 0)</b>（千万别写成 ${fmt(-p)}！）<br>③ 纵向伸缩 <b>${fmt(a)}</b> 倍 + 垂直平移 <b>${fmt(d)}</b>`;
-    }
+    const dsc = buildParamAlevelDescription(a, b, p, d, state.combOrder, en);
+    const title = state.combOrder === 'shift-first'
+      ? (en
+        ? 'Order 1 (Shift → Stretch, direct from f(bx + p)):'
+        : '顺序 1（先平移 → 后伸缩，直接读 f(bx + p)）：')
+      : (en
+        ? 'Order 2 (Stretch → Shift, MUST factor f(b(x + p/b))!):'
+        : '顺序 2（先伸缩 → 后平移，必须提取公因式 f(b(x + p/b))！）：');
+    box.innerHTML = `
+      <div class="tb-heading">${title}</div>
+      <ol class="tb-step-list">
+        ${dsc.htmlSteps.map((line) => `<li>${line}</li>`).join('')}
+      </ol>
+    `;
   }
 
   function selectSingleMode(idx) {
@@ -1222,8 +2286,9 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         </div>
 
         <div class="preset-grid">
-          <button class="preset-btn ${state.studioTab === 'single' ? 'active' : ''}" data-stab="single" type="button">${en ? '6 Core Modes (P1)' : '6种核心变换 (P1)'}</button>
-          <button class="preset-btn ${state.studioTab === 'combined' ? 'active' : ''}" data-stab="combined" type="button">${en ? 'Combined a·f(bx+p)+d' : '复合变换实验室'}</button>
+          <button class="preset-btn ${state.studioTab === 'single' ? 'active' : ''}" data-stab="single" type="button">${en ? '6 Core (P1)' : '6种变换 P1'}</button>
+          <button class="preset-btn ${state.studioTab === 'combined' ? 'active' : ''}" data-stab="combined" type="button">${en ? 'Combined' : '复合顺序'}</button>
+          <button class="preset-btn ${state.studioTab === 'algebra' ? 'active' : ''}" data-stab="algebra" type="button">∑ ${en ? 'Algebraic' : '代数变形'}</button>
         </div>
 
         <div class="ctrl-row">
@@ -1233,11 +2298,15 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
           </select>
         </div>
 
-        ${state.funcId === 'custom' ? `
+        ${(state.funcId === 'custom' || state.studioTab === 'algebra') ? `
           <div class="ctrl-row">
-            <input id="tf-custom-input" type="text" class="text-input" value="${state.customExpr}" placeholder="e.g. x^3 - 3*x, sin(x)+1, 1/(x-2)" />
-            <div id="tf-custom-err" style="font-size:11.5px;color:${customCompiled.error ? 'var(--danger)' : 'var(--success)'};">
-              ${customCompiled.error ? `⚠️ ${customCompiled.error}` : (en ? '✓ Valid expression (supports + - * / ^ sin cos abs sqrt exp ln)' : '✓ 公式解析成功（支持 2x, ^, sin, cos, abs, sqrt, exp, ln）')}
+            <div class="ctrl-label-line">
+              <span>${en ? 'Editable f(x) formula' : '原函数公式 f(x) ='}</span>
+              ${state.funcId !== 'custom' ? `<span style="font-size:11px;color:var(--text-muted);">${en ? 'Edit to customize' : '直接改写即切换自定义'}</span>` : ''}
+            </div>
+            <input id="tf-custom-input" type="text" class="text-input" value="${escapeHtml(state.funcId === 'custom' ? state.customExpr : getActiveFunc().expr)}" placeholder="e.g. x^2 - 4x, (x-2)^2 - 1, 2/(x-1), 2sin(x)" />
+            <div id="tf-custom-err" style="font-size:11.5px;color:${(state.funcId === 'custom' && customCompiled.error) ? 'var(--danger)' : 'var(--success)'};">
+              ${(state.funcId === 'custom' && customCompiled.error) ? `⚠️ ${escapeHtml(customCompiled.error)}` : (en ? '✓ Supports + − × ÷ ^ sin cos abs sqrt exp ln' : '✓ 支持任意公式（2x, ^, sin, cos, abs, sqrt, exp, ln）')}
             </div>
           </div>
         ` : ''}
@@ -1295,6 +2364,21 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
           ` : ''}
         </div>
 
+        <!-- Authentic Edexcel A-Level Terminology Card -->
+        <div class="ctrl-card">
+          <div class="ctrl-card-title"><span>${en ? 'A-Level Textbook Terminology' : 'A-Level 课本标准术语（Edexcel P1）'}</span></div>
+          <div class="callout-box success textbook-box" id="tf-ms-box"></div>
+          <div class="callout-box warn">${en ? m.rule.en : m.rule.bi}</div>
+          <label class="toggle-switch-row">
+            <span>${en ? 'Textbook callout on graph' : '在图像旁显示课本术语框'}</span>
+            <input type="checkbox" id="tf-toggle-tb" ${state.showTextbookOnGraph ? 'checked' : ''} />
+          </label>
+          <label class="toggle-switch-row">
+            <span>${en ? 'Algebraic derivation on graph' : '在图像旁显示代数变形过程'}</span>
+            <input type="checkbox" id="tf-toggle-alg" ${state.showAlgebraOnGraph ? 'checked' : ''} />
+          </label>
+        </div>
+
         <!-- Keypoints Table -->
         <div class="ctrl-card">
           <div class="ctrl-card-title"><span>${en ? 'Live Key Points (Orig → New)' : '关键点实时追踪（原图 → 新图）'}</span></div>
@@ -1309,13 +2393,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
             <tbody id="tf-coord-body"></tbody>
           </table>
         </div>
-
-        <!-- Logic + Mark Scheme -->
-        <div class="ctrl-card">
-          <div class="callout-box warn">${en ? m.rule.en : m.rule.bi}</div>
-          <div class="callout-box success" id="tf-ms-box"></div>
-        </div>
-      ` : `
+      ` : state.studioTab === 'combined' ? `
         <!-- Combined Transformation Controls -->
         <div class="ctrl-card">
           <div class="ctrl-card-title">
@@ -1361,18 +2439,86 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
           </div>
         </div>
 
-        <!-- Order Comparison Card -->
+        <!-- Order Comparison Card with Authentic A-Level Wording -->
         <div class="ctrl-card">
-          <div class="ctrl-card-title"><span>${en ? 'Order of Transformations Inspector' : '变换先后顺序对比（防丢分核心）'}</span></div>
+          <div class="ctrl-card-title"><span>${en ? 'A-Level Order of Transformations' : '变换先后顺序（A-Level 标准表述）'}</span></div>
           <label class="toggle-switch-row">
             <span>${en ? 'Show Step-1 Intermediate Curve' : '显示第一步中间虚线曲线'}</span>
             <input type="checkbox" id="tf-show-mid" ${state.showIntermediate ? 'checked' : ''} />
+          </label>
+          <label class="toggle-switch-row">
+            <span>${en ? 'Algebraic derivation on graph' : '在图像旁显示代数变形过程'}</span>
+            <input type="checkbox" id="tf-toggle-alg" ${state.showAlgebraOnGraph ? 'checked' : ''} />
           </label>
           <div class="preset-grid">
             <button class="preset-btn ${state.combOrder === 'shift-first' ? 'active' : ''}" data-corder="shift-first" type="button">${en ? 'Shift → Stretch' : '先平移 → 后伸缩'}</button>
             <button class="preset-btn ${state.combOrder === 'stretch-first' ? 'active' : ''}" data-corder="stretch-first" type="button">${en ? 'Stretch → Shift' : '先伸缩 → 后平移'}</button>
           </div>
-          <div class="callout-box warn" id="tf-comb-steps"></div>
+          <div class="callout-box warn textbook-box" id="tf-comb-steps"></div>
+        </div>
+      ` : `
+        <!-- NEW: Algebraic Derivation Mode (代数变形模式) -->
+        <div class="ctrl-card">
+          <div class="ctrl-card-title">
+            <span>${en ? 'Symbolic Transformation y = …' : '符号变换式 y = …（任意 f 表达式）'}</span>
+          </div>
+          <div class="ctrl-row">
+            <input id="tf-alg-sym-input" type="text" class="text-input" value="${escapeHtml(state.algSymbolicExpr)}" placeholder="e.g. f(2x), 2*f(x+1)+3, -f(-x), f(x^2)+1" />
+            <div id="tf-alg-sym-err" style="font-size:11.5px;"></div>
+          </div>
+          <div class="preset-grid">
+            ${ALGEBRA_QUICK_FORMS.map((qf, idx) => `
+              <button class="preset-btn ${state.algSymbolicExpr.replace(/\s+/g, '') === qf.expr.replace(/\s+/g, '') ? 'active' : ''}" data-algquick="${idx}" type="button">${qf.label}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Step-by-Step Algebraic Derivation Preview (Synced with Canvas Callout Card!) -->
+        <div class="ctrl-card">
+          <div class="ctrl-card-title">
+            <span>${en ? 'Step-by-Step Algebraic Derivation' : '完整代数变形过程（同步展示在画布旁）'}</span>
+          </div>
+          <div class="alg-steps-panel" id="tf-alg-steps-box"></div>
+          <div class="callout-box success textbook-box" id="tf-alg-alevel-box"></div>
+        </div>
+
+        <!-- Parameter Sliders for y = a·f(bx + p) + d -->
+        <div class="ctrl-card">
+          <div class="ctrl-card-title">
+            <span>${en ? 'Live Parameters: y = a·f(bx + p) + d' : '参数实时调节：y = a·f(bx + p) + d'}</span>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label-line"><span>a (${en ? 'Outside vertical scale' : '括号外系数 a · 纵向伸缩'})</span></div>
+            <div class="ctrl-slider-line">
+              <input type="range" id="tf-alg-a" min="-3" max="4" step="0.5" value="${state.algA}" />
+              <input type="number" class="ctrl-num-input" id="tf-alg-a-num" step="0.5" value="${fmt(state.algA)}" />
+            </div>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label-line"><span>b (${en ? 'Inside x scale in f(bx+p)' : '括号内系数 b · 水平伸缩'})</span></div>
+            <div class="ctrl-slider-line">
+              <input type="range" id="tf-alg-b" min="-3" max="3" step="0.5" value="${state.algB}" />
+              <input type="number" class="ctrl-num-input" id="tf-alg-b-num" step="0.5" value="${fmt(state.algB)}" />
+            </div>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label-line"><span>p (${en ? 'Inside shift +p' : '括号内平移 +p'})</span></div>
+            <div class="ctrl-slider-line">
+              <input type="range" id="tf-alg-p" min="-5" max="5" step="0.5" value="${state.algP}" />
+              <input type="number" class="ctrl-num-input" id="tf-alg-p-num" step="0.5" value="${fmt(state.algP)}" />
+            </div>
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label-line"><span>d (${en ? 'Outside vertical shift +d' : '括号外平移 +d'})</span></div>
+            <div class="ctrl-slider-line">
+              <input type="range" id="tf-alg-d" min="-5" max="5" step="0.5" value="${state.algD}" />
+              <input type="number" class="ctrl-num-input" id="tf-alg-d-num" step="0.5" value="${fmt(state.algD)}" />
+            </div>
+          </div>
         </div>
       `}
     `;
@@ -1382,8 +2528,14 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       playing = false; targetAnim = null;
       if (state.studioTab === 'single') {
         state.param = SINGLE_MODES[state.modeIdx].init;
-      } else {
+      } else if (state.studioTab === 'combined') {
         Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
+      } else {
+        Object.assign(state, {
+          algSource: 'params',
+          algA: 1, algB: 1, algP: 0, algD: 0,
+          algSymbolicExpr: 'f(x)',
+        });
       }
       resetCameraView();
       renderControls();
@@ -1393,6 +2545,8 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       btn.addEventListener('click', () => {
         state.studioTab = btn.dataset.stab;
         playing = false; targetAnim = null;
+        cardPos.orig = null;
+        cardPos.newCard = null;
         renderControls();
         draw();
       });
@@ -1400,6 +2554,11 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
 
     controlsEl.querySelector('#tf-func-select').addEventListener('change', (e) => {
       state.funcId = e.target.value;
+      if (state.funcId !== 'custom') {
+        const chosen = BASE_FUNCTIONS.find((x) => x.id === state.funcId);
+        if (chosen) state.customExpr = chosen.expr;
+      }
+      cachedDerivKey = '';
       renderControls();
       draw();
     });
@@ -1407,17 +2566,39 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     const customIn = controlsEl.querySelector('#tf-custom-input');
     if (customIn) {
       customIn.addEventListener('input', () => {
+        state.funcId = 'custom';
         state.customExpr = customIn.value;
         customCompiled = compileMathExpr(state.customExpr);
+        cachedDerivKey = '';
+        const sel = controlsEl.querySelector('#tf-func-select');
+        if (sel) sel.value = 'custom';
         const errEl = controlsEl.querySelector('#tf-custom-err');
         if (errEl) {
           errEl.style.color = customCompiled.error ? 'var(--danger)' : 'var(--success)';
           errEl.textContent = customCompiled.error ? `⚠️ ${customCompiled.error}` : '✓ OK';
         }
         if (!customCompiled.error) {
-          updateSingleTableAndMS();
+          if (state.studioTab === 'single') updateSingleTableAndMS();
+          else if (state.studioTab === 'algebra') updateAlgebraPanel();
           draw();
         }
+      });
+    }
+
+    const tbToggle = controlsEl.querySelector('#tf-toggle-tb');
+    if (tbToggle) {
+      tbToggle.addEventListener('change', (e) => {
+        state.showTextbookOnGraph = e.target.checked;
+        draw();
+      });
+    }
+    const algToggle = controlsEl.querySelector('#tf-toggle-alg');
+    if (algToggle) {
+      algToggle.addEventListener('change', (e) => {
+        state.showAlgebraOnGraph = e.target.checked;
+        cardPos.orig = null;
+        cardPos.newCard = null;
+        draw();
       });
     }
 
@@ -1454,7 +2635,6 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         btn.addEventListener('click', () => animateTo(parseFloat(btn.dataset.tpreset)));
       });
 
-      // Custom parameter bubble add / edit / delete
       const addBubbleBtn = controlsEl.querySelector('#tf-add-bubble');
       if (addBubbleBtn) {
         addBubbleBtn.addEventListener('click', () => {
@@ -1533,7 +2713,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       }
 
       updateSingleTableAndMS();
-    } else {
+    } else if (state.studioTab === 'combined') {
       controlsEl.querySelectorAll('[data-cpreset]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const k = btn.dataset.cpreset;
@@ -1582,6 +2762,67 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
         });
       });
       updateCombinedReadout();
+    } else {
+      // Algebra Derivation Mode Wiring
+      const symIn = controlsEl.querySelector('#tf-alg-sym-input');
+      symIn.addEventListener('input', () => {
+        state.algSource = 'symbolic';
+        state.algSymbolicExpr = symIn.value;
+        cachedDerivKey = '';
+        updateAlgebraPanel();
+        draw();
+      });
+
+      controlsEl.querySelectorAll('[data-algquick]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const qf = ALGEBRA_QUICK_FORMS[parseInt(btn.dataset.algquick, 10)];
+          if (!qf) return;
+          state.algSymbolicExpr = qf.expr;
+          if (qf.params) {
+            state.algSource = 'params';
+            state.algA = qf.params.a;
+            state.algB = qf.params.b;
+            state.algP = qf.params.p;
+            state.algD = qf.params.d;
+          } else {
+            state.algSource = 'symbolic';
+          }
+          cachedDerivKey = '';
+          renderControls();
+          draw();
+        });
+      });
+
+      const bindAlgParam = (rId, nId, key) => {
+        const r = controlsEl.querySelector(rId);
+        const n = controlsEl.querySelector(nId);
+        const applyVal = (v) => {
+          state[key] = v;
+          state.algSource = 'params';
+          state.algSymbolicExpr = buildParamTransformExpr(state.algA, state.algB, state.algP, state.algD);
+          cachedDerivKey = '';
+          updateAlgebraPanel();
+          draw();
+        };
+        r.addEventListener('input', () => {
+          const v = parseFloat(r.value);
+          n.value = fmt(v);
+          applyVal(v);
+        });
+        n.addEventListener('change', () => {
+          const v = parseFloat(n.value);
+          if (Number.isFinite(v)) {
+            r.value = String(v);
+            applyVal(v);
+          }
+        });
+      };
+      bindAlgParam('#tf-alg-a', '#tf-alg-a-num', 'algA');
+      bindAlgParam('#tf-alg-b', '#tf-alg-b-num', 'algB');
+      bindAlgParam('#tf-alg-p', '#tf-alg-p-num', 'algP');
+      bindAlgParam('#tf-alg-d', '#tf-alg-d-num', 'algD');
+
+      updateAlgebraPanel();
     }
   }
 
@@ -1594,6 +2835,7 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
     setState: (next) => {
       Object.assign(state, DEFAULT_STATE, next || {});
       customCompiled = compileMathExpr(state.customExpr);
+      cachedDerivKey = '';
       playing = false; targetAnim = null;
       renderControls();
       draw();
@@ -1630,7 +2872,8 @@ export function createModel({ stageEl, controlsEl, toast, onViewportChange }) {
       } else if (e.key.toLowerCase() === 'r') {
         playing = false; targetAnim = null;
         if (state.studioTab === 'single') state.param = SINGLE_MODES[state.modeIdx].init;
-        else Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
+        else if (state.studioTab === 'combined') Object.assign(state, { combA: 1, combB: 1, combP: 0, combD: 0 });
+        else Object.assign(state, { algSource: 'params', algA: 1, algB: 1, algP: 0, algD: 0, algSymbolicExpr: 'f(x)' });
         resetCameraView();
         renderControls();
       }
