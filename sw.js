@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mathecon-studio-v9';
+const CACHE_NAME = 'mathecon-studio-v11';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,9 @@ const CORE_ASSETS = [
   './core/theme-i18n.js',
   './core/math-parser.js',
   './core/symbolic-algebra.js',
+  './core/symbolic-diff.js',
+  './core/symbolic-implicit.js',
+  './core/catalog-categories.js',
   './core/ink-engine.js',
   './core/mp4-remuxer.js',
   './core/recorder-engine.js',
@@ -14,6 +17,8 @@ const CORE_ASSETS = [
   './models/registry.js',
   './models/braess-paradox/model.js',
   './models/function-transformations/model.js',
+  './models/trig-differentiation/model.js',
+  './models/implicit-differentiation/model.js',
   './models/diffusion-flow-matching/model.js',
 ];
 

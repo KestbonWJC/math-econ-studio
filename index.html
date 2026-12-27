@@ -113,28 +113,39 @@
         </div>
 
         <div class="catalog-search-wrap">
-          <input id="catalog-search" type="search" class="catalog-search" placeholder="搜索模型 / Search models..." autocomplete="off" />
+          <input id="catalog-search" type="search" class="catalog-search" placeholder="搜索模型或分类 / Search models..." autocomplete="off" />
         </div>
 
-        <div class="filter-section">
-          <div class="filter-label" data-i18n="filterSubject">学科分类 Subject</div>
-          <div id="subject-filters" class="chip-row">
-            <button class="filter-chip active" data-subject="all" type="button" data-i18n="all">全部</button>
-            <button class="filter-chip" data-subject="math" type="button" data-i18n="math">MATH</button>
-            <button class="filter-chip" data-subject="econ" type="button" data-i18n="econ">ECON</button>
-            <button class="filter-chip" data-subject="aigc" type="button" data-i18n="aigc">AIGC</button>
+        <div class="category-menu-section">
+          <div class="category-menu-header">
+            <span class="filter-label" style="margin-bottom:0;" data-i18n="categoryMenu">自定义分类 (1-3级)</span>
+            <button id="btn-manage-categories" class="cat-manage-btn" type="button" data-i18n="manageCategories">⚙️ 管理分类</button>
+          </div>
+          <div id="category-inline-editor" class="cat-inline-editor hidden">
+            <div id="cat-editor-title" class="cat-editor-title"></div>
+            <div class="cat-editor-row">
+              <input id="cat-editor-input" type="text" class="text-input" placeholder="输入分类名称..." autocomplete="off" />
+              <button id="btn-cat-editor-save" class="primary-btn compact-sm" type="button" data-i18n="save">保存</button>
+              <button id="btn-cat-editor-cancel" class="action-btn compact-sm" type="button" data-i18n="cancel">取消</button>
+            </div>
+          </div>
+          <div id="category-tree" class="category-tree"></div>
+          <div id="category-manage-tools" class="cat-manage-tools hidden">
+            <button id="btn-add-l1-cat" class="preset-btn add-bubble-btn" type="button" data-i18n="addLevel1">+ 新建一级分类</button>
+            <div class="cat-manage-io">
+              <button id="btn-reset-cats" class="mini-pill" type="button" data-i18n="resetCategories">恢复默认</button>
+              <button id="btn-export-cats" class="mini-pill" type="button" data-i18n="exportCategories">导出</button>
+              <label class="mini-pill file-btn" style="cursor:pointer;">
+                <span data-i18n="importCategories">导入</span>
+                <input id="input-import-cats" type="file" accept="application/json" hidden />
+              </label>
+            </div>
           </div>
         </div>
 
-        <div class="filter-section">
-          <div class="filter-label" data-i18n="filterProgram">课程 Program</div>
-          <div id="program-filters" class="chip-row">
-            <button class="filter-chip active" data-program="all" type="button" data-i18n="all">全部</button>
-            <button class="filter-chip" data-program="A-Level" type="button">A-Level</button>
-            <button class="filter-chip" data-program="AP" type="button">AP</button>
-            <button class="filter-chip" data-program="Foundation" type="button" data-i18n="foundation">预科</button>
-            <button class="filter-chip" data-program="General" type="button" data-i18n="general">通识/ZPD</button>
-          </div>
+        <div class="catalog-list-header">
+          <span id="catalog-active-breadcrumb" class="catalog-breadcrumb">全部模型</span>
+          <span id="catalog-filtered-count" class="catalog-group-count">0</span>
         </div>
 
         <div id="catalog-list" class="catalog-list"></div>

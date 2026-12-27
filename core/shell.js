@@ -4,22 +4,47 @@ import { MODELS } from '../models/registry.js';
 import { initEnv, setTheme, toggleLang, getLang, t, onEnvChange, UI_STRINGS } from './theme-i18n.js';
 import { InkEngine } from './ink-engine.js';
 import { RecorderEngine, formatTimeMMSS } from './recorder-engine.js';
+import {
+  loadCategoryStore,
+  resetCategoryStore,
+  addCategory,
+  renameCategory,
+  deleteCategory,
+  assignModelCategory,
+  findCategoryPath,
+  getCategoryPathLabel,
+  getSubtreeCategoryIds,
+  flattenCategories,
+  countModelsInCategory,
+  collectAllCategoryIds,
+  parseImportedCategoryJSON,
+} from './catalog-categories.js';
 
 const SNAPSHOTS_KEY = 'mathecon_snapshots_v1';
 
-const SUBJECT_ORDER = ['math', 'econ', 'aigc'];
 const SUBJECT_META = {
   math: { code: 'MATH', en: 'MATH · Mathematics', bi: 'MATH · 数学' },
   econ: { code: 'ECON', en: 'ECON · Economics', bi: 'ECON · 经济学' },
   aigc: { code: 'AIGC', en: 'AIGC · Generative AI', bi: 'AIGC · 生成式 AI' },
 };
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 class StudioShell {
   constructor() {
     this.activeModelMeta = null;
     this.activeModelInstance = null;
-    this.filterSubject = 'all';
-    this.filterProgram = 'all';
+    this.categoryStore = loadCategoryStore(MODELS);
+    this.selectedCategoryId = '__all__'; // '__all__' | '__uncategorized__' | categoryId
+    this.expandedCategories = new Set();
+    this.categoryManageMode = false;
+    this.categoryEditorState = null; // { mode: 'add'|'rename', parentId, catId, depth }
     this.searchQuery = '';
     this.pendingRecording = null;
     this.recPreviewMode = false;
@@ -29,12 +54,28 @@ class StudioShell {
     this.actionHistory = [];
     this.actionRedo = [];
 
+    // Expand all Level 1 & Level 2 categories initially so the 3-level hierarchy is immediately clear
+    for (const n1 of this.categoryStore.tree) {
+      this.expandedCategories.add(n1.id);
+      for (const n2 of n1.children || []) {
+        this.expandedCategories.add(n2.id);
+      }
+    }
+
     this.els = {
       catalogDrawer: document.getElementById('catalog-drawer'),
       catalogBackdrop: document.getElementById('catalog-backdrop'),
       catalogList: document.getElementById('catalog-list'),
       catalogCount: document.getElementById('catalog-count'),
       catalogSearch: document.getElementById('catalog-search'),
+      categoryTree: document.getElementById('category-tree'),
+      categoryManageBtn: document.getElementById('btn-manage-categories'),
+      categoryManageTools: document.getElementById('category-manage-tools'),
+      categoryInlineEditor: document.getElementById('category-inline-editor'),
+      categoryEditorTitle: document.getElementById('cat-editor-title'),
+      categoryEditorInput: document.getElementById('cat-editor-input'),
+      catalogBreadcrumb: document.getElementById('catalog-active-breadcrumb'),
+      catalogFilteredCount: document.getElementById('catalog-filtered-count'),
       headerTitle: document.getElementById('header-model-title'),
       headerSubjectBadge: document.getElementById('header-subject-badge'),
       headerBadge: document.getElementById('header-model-badge'),
@@ -150,11 +191,14 @@ class StudioShell {
     this.els.catalogBackdrop.addEventListener('click', closeCatalog);
     if (this.els.headerSubjectBadge) {
       this.els.headerSubjectBadge.addEventListener('click', () => {
-        const subj = this.activeModelMeta?.subject || 'all';
-        this.filterSubject = subj;
-        document.querySelectorAll('#subject-filters .filter-chip').forEach((b) => {
-          b.classList.toggle('active', b.dataset.subject === subj);
-        });
+        const assignedCat = this.activeModelMeta ? this.categoryStore.assignments[this.activeModelMeta.id] : null;
+        if (assignedCat) {
+          const path = findCategoryPath(this.categoryStore.tree, assignedCat);
+          path.forEach((n) => this.expandedCategories.add(n.id));
+          this.selectedCategoryId = assignedCat;
+        } else {
+          this.selectedCategoryId = '__all__';
+        }
         this.renderCatalog();
         openCatalog();
       });
@@ -165,21 +209,99 @@ class StudioShell {
       this.renderCatalog();
     });
 
-    document.getElementById('subject-filters').addEventListener('click', (e) => {
-      const btn = e.target.closest('.filter-chip');
-      if (!btn) return;
-      this.filterSubject = btn.dataset.subject;
-      document.querySelectorAll('#subject-filters .filter-chip').forEach((b) => b.classList.toggle('active', b === btn));
-      this.renderCatalog();
-    });
+    // 3-Level Category Management controls
+    if (this.els.categoryManageBtn) {
+      this.els.categoryManageBtn.addEventListener('click', () => {
+        this.categoryManageMode = !this.categoryManageMode;
+        if (!this.categoryManageMode) {
+          this.closeCategoryEditor();
+        }
+        this.renderCatalog();
+      });
+    }
 
-    document.getElementById('program-filters').addEventListener('click', (e) => {
-      const btn = e.target.closest('.filter-chip');
-      if (!btn) return;
-      this.filterProgram = btn.dataset.program;
-      document.querySelectorAll('#program-filters .filter-chip').forEach((b) => b.classList.toggle('active', b === btn));
-      this.renderCatalog();
-    });
+    const addL1Btn = document.getElementById('btn-add-l1-cat');
+    if (addL1Btn) {
+      addL1Btn.addEventListener('click', () => this.openCategoryEditor({ mode: 'add', parentId: null, depth: 1 }));
+    }
+
+    const editorSaveBtn = document.getElementById('btn-cat-editor-save');
+    const editorCancelBtn = document.getElementById('btn-cat-editor-cancel');
+    if (editorSaveBtn) editorSaveBtn.addEventListener('click', () => this.commitCategoryEditor());
+    if (editorCancelBtn) editorCancelBtn.addEventListener('click', () => this.closeCategoryEditor());
+    if (this.els.categoryEditorInput) {
+      this.els.categoryEditorInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          this.commitCategoryEditor();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          this.closeCategoryEditor();
+        }
+      });
+    }
+
+    const resetCatsBtn = document.getElementById('btn-reset-cats');
+    if (resetCatsBtn) {
+      resetCatsBtn.addEventListener('click', () => {
+        const en = getLang() === 'en';
+        const ok = window.confirm(en
+          ? 'Reset all custom 1–3 level categories and model assignments to defaults?'
+          : '确定恢复默认的一级/二级/三级分类与模型归类吗？');
+        if (!ok) return;
+        this.categoryStore = resetCategoryStore(MODELS);
+        this.selectedCategoryId = '__all__';
+        this.expandedCategories.clear();
+        for (const n1 of this.categoryStore.tree) {
+          this.expandedCategories.add(n1.id);
+          for (const n2 of n1.children || []) this.expandedCategories.add(n2.id);
+        }
+        this.closeCategoryEditor();
+        this.renderCatalog();
+        this.updateHeaderMeta();
+        this.showToast(en ? 'Categories reset to defaults' : '已恢复默认分类结构');
+      });
+    }
+
+    const exportCatsBtn = document.getElementById('btn-export-cats');
+    if (exportCatsBtn) {
+      exportCatsBtn.addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify(this.categoryStore, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `mathecon-categories_${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        this.showToast(getLang() === 'en' ? 'Categories exported' : '已导出分类配置 JSON');
+      });
+    }
+
+    const importCatsInput = document.getElementById('input-import-cats');
+    if (importCatsInput) {
+      importCatsInput.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            this.categoryStore = parseImportedCategoryJSON(reader.result, MODELS);
+            this.selectedCategoryId = '__all__';
+            this.expandedCategories.clear();
+            for (const n1 of this.categoryStore.tree) {
+              this.expandedCategories.add(n1.id);
+              for (const n2 of n1.children || []) this.expandedCategories.add(n2.id);
+            }
+            this.renderCatalog();
+            this.updateHeaderMeta();
+            this.showToast(getLang() === 'en' ? 'Categories imported' : '已导入自定义分类配置');
+          } catch {
+            this.showToast(getLang() === 'en' ? 'Invalid category JSON file' : '分类 JSON 文件格式无效');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+    }
 
     // Tool buttons (clicking Eraser while already active toggles back to previous tool, Notability-style!)
     document.querySelectorAll('.tool-btn').forEach((btn) => {
@@ -626,21 +748,258 @@ class StudioShell {
     }
   }
 
+  openCategoryEditor({ mode, parentId = null, catId = null, depth = 1, currentName = '' }) {
+    const en = getLang() === 'en';
+    this.categoryEditorState = { mode, parentId, catId, depth };
+    if (!this.els.categoryInlineEditor || !this.els.categoryEditorInput) return;
+
+    if (mode === 'rename') {
+      this.els.categoryEditorTitle.textContent = en ? `Rename Category` : `重命名分类`;
+    } else {
+      const parentPath = parentId ? getCategoryPathLabel(this.categoryStore.tree, parentId, ' › ') : '';
+      const levelNamesEn = ['', 'Level 1 Category', 'Level 2 Subcategory', 'Level 3 Subcategory'];
+      const levelNamesBi = ['', '一级分类', '二级分类', '三级分类'];
+      const lvlTxt = en ? levelNamesEn[depth] : levelNamesBi[depth];
+      this.els.categoryEditorTitle.textContent = parentPath
+        ? (en ? `New ${lvlTxt} under "${parentPath}"` : `在「${parentPath}」下新建${lvlTxt}`)
+        : (en ? `New ${lvlTxt}` : `新建${lvlTxt}`);
+    }
+
+    this.els.categoryEditorInput.value = currentName || '';
+    this.els.categoryEditorInput.placeholder = en ? 'Enter category name...' : '输入分类名称（回车保存）...';
+    this.els.categoryInlineEditor.classList.remove('hidden');
+    requestAnimationFrame(() => {
+      this.els.categoryEditorInput.focus();
+      this.els.categoryEditorInput.select();
+    });
+  }
+
+  closeCategoryEditor() {
+    this.categoryEditorState = null;
+    if (this.els.categoryInlineEditor) {
+      this.els.categoryInlineEditor.classList.add('hidden');
+    }
+  }
+
+  commitCategoryEditor() {
+    if (!this.categoryEditorState || !this.els.categoryEditorInput) return;
+    const en = getLang() === 'en';
+    const val = this.els.categoryEditorInput.value.trim();
+    if (!val) {
+      this.showToast(en ? 'Please enter a category name' : '请输入分类名称');
+      return;
+    }
+
+    const { mode, parentId, catId } = this.categoryEditorState;
+    if (mode === 'add') {
+      const res = addCategory(this.categoryStore, parentId, val);
+      if (res.ok) {
+        if (parentId) {
+          const path = findCategoryPath(this.categoryStore.tree, parentId);
+          path.forEach((n) => this.expandedCategories.add(n.id));
+        }
+        this.expandedCategories.add(res.node.id);
+        this.showToast(en ? `Added "${val}"` : `已新建分类「${val}」`);
+      }
+    } else if (mode === 'rename' && catId) {
+      if (renameCategory(this.categoryStore, catId, val)) {
+        this.showToast(en ? `Renamed to "${val}"` : `已重命名为「${val}」`);
+      }
+    }
+
+    this.closeCategoryEditor();
+    this.renderCatalog();
+    this.updateHeaderMeta();
+  }
+
+  renderCategoryTree() {
+    const treeEl = this.els.categoryTree;
+    if (!treeEl) return;
+    const en = getLang() === 'en';
+
+    if (this.els.categoryManageBtn) {
+      this.els.categoryManageBtn.classList.toggle('active', this.categoryManageMode);
+      this.els.categoryManageBtn.textContent = this.categoryManageMode
+        ? t(UI_STRINGS.doneManageCategories)
+        : t(UI_STRINGS.manageCategories);
+    }
+    if (this.els.categoryManageTools) {
+      this.els.categoryManageTools.classList.toggle('hidden', !this.categoryManageMode);
+    }
+
+    treeEl.innerHTML = '';
+
+    const makeSpecialRow = (id, icon, label, count) => {
+      const row = document.createElement('div');
+      row.className = `cat-node-row depth-0${this.selectedCategoryId === id ? ' active' : ''}`;
+      row.innerHTML = `
+        <button class="cat-node-main" type="button">
+          <span class="cat-node-icon">${icon}</span>
+          <span class="cat-node-label">${escapeHtml(label)}</span>
+          <span class="cat-node-count">${count}</span>
+        </button>
+      `;
+      row.querySelector('.cat-node-main').addEventListener('click', () => {
+        this.selectedCategoryId = id;
+        this.renderCatalog();
+      });
+      return row;
+    };
+
+    treeEl.appendChild(makeSpecialRow('__all__', '📚', t(UI_STRINGS.allModels), MODELS.length));
+    const uncatCount = countModelsInCategory(this.categoryStore, MODELS, '__uncategorized__');
+    if (uncatCount > 0 || this.selectedCategoryId === '__uncategorized__' || this.categoryManageMode) {
+      treeEl.appendChild(makeSpecialRow('__uncategorized__', '📌', t(UI_STRINGS.uncategorized), uncatCount));
+    }
+
+    const renderNode = (node, depth) => {
+      const hasChildren = Array.isArray(node.children) && node.children.length > 0;
+      const isExpanded = this.expandedCategories.has(node.id);
+      const count = countModelsInCategory(this.categoryStore, MODELS, node.id);
+      const isSelected = this.selectedCategoryId === node.id;
+
+      const wrap = document.createElement('div');
+      wrap.className = `cat-branch depth-${depth}`;
+
+      const row = document.createElement('div');
+      row.className = `cat-node-row depth-${depth}${isSelected ? ' active' : ''}`;
+
+      const toggleHtml = depth < 3
+        ? `<button class="cat-chevron${hasChildren ? '' : ' leaf'}" type="button" aria-label="Toggle">${hasChildren ? (isExpanded ? '▾' : '▸') : '•'}</button>`
+        : `<span class="cat-chevron leaf">•</span>`;
+
+      const levelTag = depth === 1 ? 'L1' : (depth === 2 ? 'L2' : 'L3');
+      const manageActionsHtml = this.categoryManageMode
+        ? `<span class="cat-node-actions">
+            ${depth < 3 ? `<button class="cat-act-btn add" data-act="add-child" type="button" title="${en ? `Add Level ${depth + 1}` : `新建${depth === 1 ? '二' : '三'}级分类`}">+${depth + 1}</button>` : ''}
+            <button class="cat-act-btn" data-act="rename" type="button" title="${en ? 'Rename' : '重命名'}">✎</button>
+            <button class="cat-act-btn del" data-act="delete" type="button" title="${en ? 'Delete' : '删除'}">×</button>
+          </span>`
+        : '';
+
+      row.innerHTML = `
+        ${toggleHtml}
+        <button class="cat-node-main" type="button" title="${escapeHtml(node.name)}">
+          <span class="cat-level-pill l${depth}">${levelTag}</span>
+          <span class="cat-node-label">${escapeHtml(node.name)}</span>
+          <span class="cat-node-count">${count}</span>
+        </button>
+        ${manageActionsHtml}
+      `;
+
+      const chev = row.querySelector('button.cat-chevron');
+      if (chev && hasChildren) {
+        chev.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.expandedCategories.has(node.id)) this.expandedCategories.delete(node.id);
+          else this.expandedCategories.add(node.id);
+          this.renderCategoryTree();
+        });
+      }
+
+      row.querySelector('.cat-node-main').addEventListener('click', () => {
+        this.selectedCategoryId = node.id;
+        if (hasChildren && !this.expandedCategories.has(node.id)) {
+          this.expandedCategories.add(node.id);
+        }
+        this.renderCatalog();
+      });
+
+      if (this.categoryManageMode) {
+        const addBtn = row.querySelector('[data-act="add-child"]');
+        if (addBtn) {
+          addBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.openCategoryEditor({ mode: 'add', parentId: node.id, depth: depth + 1 });
+          });
+        }
+        const renBtn = row.querySelector('[data-act="rename"]');
+        if (renBtn) {
+          renBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.openCategoryEditor({ mode: 'rename', catId: node.id, depth, currentName: node.name });
+          });
+        }
+        const delBtn = row.querySelector('[data-act="delete"]');
+        if (delBtn) {
+          delBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const ok = window.confirm(en
+              ? `Delete "${node.name}" and its subcategories? Models inside will become Uncategorized.`
+              : `确定删除分类「${node.name}」及其子分类吗？其中模型将移至「未分类」。`);
+            if (!ok) return;
+            const removedIds = getSubtreeCategoryIds(this.categoryStore.tree, node.id);
+            deleteCategory(this.categoryStore, node.id);
+            if (removedIds.has(this.selectedCategoryId)) {
+              this.selectedCategoryId = '__all__';
+            }
+            this.closeCategoryEditor();
+            this.renderCatalog();
+            this.updateHeaderMeta();
+            this.showToast(en ? `Deleted "${node.name}"` : `已删除分类「${node.name}」`);
+          });
+        }
+      }
+
+      wrap.appendChild(row);
+
+      if (hasChildren && isExpanded) {
+        const childContainer = document.createElement('div');
+        childContainer.className = 'cat-children';
+        node.children.forEach((child) => childContainer.appendChild(renderNode(child, depth + 1)));
+        wrap.appendChild(childContainer);
+      }
+
+      return wrap;
+    };
+
+    this.categoryStore.tree.forEach((n1) => {
+      treeEl.appendChild(renderNode(n1, 1));
+    });
+  }
+
   renderCatalog() {
     this.els.catalogCount.textContent = String(MODELS.length);
+    const en = getLang() === 'en';
+    const validCatIds = collectAllCategoryIds(this.categoryStore.tree);
 
-    // Update subject chip counts dynamically
-    document.querySelectorAll('#subject-filters .filter-chip').forEach((btn) => {
-      const subj = btn.dataset.subject;
-      const count = subj === 'all' ? MODELS.length : MODELS.filter((m) => m.subject === subj).length;
-      const label = subj === 'all' ? t(UI_STRINGS.all) : (SUBJECT_META[subj]?.code || subj.toUpperCase());
-      btn.textContent = `${label} (${count})`;
-    });
+    // Ensure selectedCategoryId still exists
+    if (
+      this.selectedCategoryId !== '__all__' &&
+      this.selectedCategoryId !== '__uncategorized__' &&
+      !validCatIds.has(this.selectedCategoryId)
+    ) {
+      this.selectedCategoryId = '__all__';
+    }
+
+    this.renderCategoryTree();
+
+    // Active category filter set
+    let allowedCatIds = null;
+    if (this.selectedCategoryId !== '__all__' && this.selectedCategoryId !== '__uncategorized__') {
+      allowedCatIds = getSubtreeCategoryIds(this.categoryStore.tree, this.selectedCategoryId);
+    }
+
+    // Update breadcrumb label
+    if (this.els.catalogBreadcrumb) {
+      if (this.selectedCategoryId === '__all__') {
+        this.els.catalogBreadcrumb.textContent = t(UI_STRINGS.allModels);
+      } else if (this.selectedCategoryId === '__uncategorized__') {
+        this.els.catalogBreadcrumb.textContent = t(UI_STRINGS.uncategorized);
+      } else {
+        this.els.catalogBreadcrumb.textContent = getCategoryPathLabel(this.categoryStore.tree, this.selectedCategoryId, ' › ');
+      }
+    }
 
     const filtered = MODELS.filter((m) => {
-      if (this.filterSubject !== 'all' && m.subject !== this.filterSubject) return false;
-      if (this.filterProgram !== 'all' && !m.programs.includes(this.filterProgram)) return false;
+      const assigned = this.categoryStore.assignments[m.id];
+      const hasValidCat = assigned && validCatIds.has(assigned);
+
+      if (this.selectedCategoryId === '__uncategorized__' && hasValidCat) return false;
+      if (allowedCatIds && !allowedCatIds.has(assigned)) return false;
+
       if (this.searchQuery) {
+        const catPathText = hasValidCat ? getCategoryPathLabel(this.categoryStore.tree, assigned, ' ') : '';
         const hay = [
           m.id,
           m.subject,
@@ -649,6 +1008,7 @@ class StudioShell {
           m.title.bi,
           m.subtitle.en,
           m.subtitle.bi,
+          catPathText,
           ...m.programs,
           ...m.tags,
         ].join(' ').toLowerCase();
@@ -657,26 +1017,62 @@ class StudioShell {
       return true;
     });
 
+    if (this.els.catalogFilteredCount) {
+      this.els.catalogFilteredCount.textContent = `${filtered.length}`;
+    }
+
+    const flatCats = flattenCategories(this.categoryStore.tree);
+
     this.els.catalogList.innerHTML = '';
     if (filtered.length === 0) {
-      this.els.catalogList.innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:13px;">${getLang() === 'en' ? 'No matching models' : '暂无匹配模型'}</div>`;
+      this.els.catalogList.innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:13px;">${en ? 'No models in this category yet' : '该分类下暂无模型'}</div>`;
       return;
     }
 
     const createCard = (m) => {
       const subjCode = SUBJECT_META[m.subject]?.code || m.subject.toUpperCase();
+      const assigned = this.categoryStore.assignments[m.id];
+      const validAssigned = assigned && validCatIds.has(assigned) ? assigned : '';
+      const catLabel = validAssigned
+        ? getCategoryPathLabel(this.categoryStore.tree, validAssigned, ' › ')
+        : t(UI_STRINGS.uncategorized);
+
       const card = document.createElement('div');
       card.className = 'model-card' + (this.activeModelMeta?.id === m.id ? ' active' : '');
       card.innerHTML = `
         <div class="model-card-head">
-          <div class="model-card-title">${m.icon || '📐'} ${t(m.title)}</div>
+          <div class="model-card-title">${m.icon || '📐'} ${escapeHtml(t(m.title))}</div>
           <span class="subject-badge ${m.subject}">${subjCode}</span>
         </div>
-        <div class="model-card-desc">${t(m.subtitle)}</div>
+        <div class="model-card-desc">${escapeHtml(t(m.subtitle))}</div>
+        <div class="model-card-cat-row">
+          <span class="model-cat-pill${validAssigned ? '' : ' uncat'}" title="${escapeHtml(catLabel)}">📂 ${escapeHtml(catLabel)}</span>
+          <select class="model-cat-select" aria-label="${en ? 'Assign Category' : '修改分类'}" title="${en ? 'Move model to category' : '将模型归类到任意1-3级分类'}">
+            <option value="">${en ? 'Uncategorized' : '未分类'}</option>
+            ${flatCats.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === validAssigned ? 'selected' : ''}>${escapeHtml(c.optionLabel)}</option>`).join('')}
+          </select>
+        </div>
         <div class="model-card-tags">
-          ${m.programs.map((p) => `<span class="mini-tag">${p}</span>`).join('')}
+          ${m.programs.map((p) => `<span class="mini-tag">${escapeHtml(p)}</span>`).join('')}
         </div>
       `;
+
+      const selectEl = card.querySelector('.model-cat-select');
+      if (selectEl) {
+        selectEl.addEventListener('click', (e) => e.stopPropagation());
+        selectEl.addEventListener('change', (e) => {
+          e.stopPropagation();
+          const nextCatId = e.target.value || null;
+          assignModelCategory(this.categoryStore, m.id, nextCatId);
+          this.renderCatalog();
+          this.updateHeaderMeta();
+          const newLabel = nextCatId
+            ? getCategoryPathLabel(this.categoryStore.tree, nextCatId, ' › ')
+            : t(UI_STRINGS.uncategorized);
+          this.showToast(en ? `Moved to "${newLabel}"` : `已归类到「${newLabel}」`);
+        });
+      }
+
       card.addEventListener('click', () => {
         this.loadModel(m.id);
         this.els.catalogDrawer.classList.remove('open');
@@ -685,23 +1081,7 @@ class StudioShell {
       return card;
     };
 
-    // Group by discipline (MATH / ECON / AIGC) when viewing All without a search filter
-    if (this.filterSubject === 'all' && !this.searchQuery) {
-      SUBJECT_ORDER.forEach((subj) => {
-        const items = filtered.filter((m) => m.subject === subj);
-        if (items.length === 0) return;
-        const header = document.createElement('div');
-        header.className = 'catalog-group-header';
-        header.innerHTML = `
-          <span>${t(SUBJECT_META[subj])}</span>
-          <span class="catalog-group-count">${items.length}</span>
-        `;
-        this.els.catalogList.appendChild(header);
-        items.forEach((m) => this.els.catalogList.appendChild(createCard(m)));
-      });
-    } else {
-      filtered.forEach((m) => this.els.catalogList.appendChild(createCard(m)));
-    }
+    filtered.forEach((m) => this.els.catalogList.appendChild(createCard(m)));
   }
 
   updateHeaderMeta() {
@@ -712,7 +1092,9 @@ class StudioShell {
       this.els.headerSubjectBadge.className = `subject-badge ${subj} header-subject-btn`;
       this.els.headerSubjectBadge.textContent = SUBJECT_META[subj]?.code || subj.toUpperCase();
     }
-    this.els.headerBadge.textContent = this.activeModelMeta.programs.slice(0, 2).join(' · ');
+    const assigned = this.categoryStore.assignments[this.activeModelMeta.id];
+    const catPath = assigned ? getCategoryPathLabel(this.categoryStore.tree, assigned, ' › ') : '';
+    this.els.headerBadge.textContent = catPath || this.activeModelMeta.programs.slice(0, 2).join(' · ');
   }
 
   async loadModel(modelId) {

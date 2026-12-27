@@ -7,6 +7,7 @@ export const MODELS = [
     id: 'function-transformations',
     icon: '📈',
     subject: 'math',
+    defaultCategoryId: 'cat_math_alevel_func',
     programs: ['A-Level', 'AP', 'Foundation'],
     tags: ['Edexcel P1', 'WMA11', 'Transformation', 'Parabola', 'Asymptotes', '函数变换', '平移', '伸缩', '翻折'],
     title: {
@@ -20,9 +21,44 @@ export const MODELS = [
     loader: () => import('./function-transformations/model.js'),
   },
   {
+    id: 'trig-differentiation',
+    icon: '∂',
+    subject: 'math',
+    defaultCategoryId: 'cat_math_alevel_diff',
+    programs: ['A-Level', 'AP', 'Foundation'],
+    tags: ['Differentiation', 'Calculus', 'Trigonometry', 'sin', 'cos', 'tan', 'cot', 'sec', 'cosec', 'Chain Rule', 'Product Rule', 'Quotient Rule', 'Inverse Trig', '三角函数求导', '链式法则', '乘法法则', '除法法则', '反三角'],
+    title: {
+      en: 'Trig & Symbolic Differentiation Studio',
+      bi: '三角函数与通用求导分步工作室 (Differentiation)',
+    },
+    subtitle: {
+      en: 'Step-by-step symbolic differentiation for arbitrary functions: all 6 trig & inverse trig formulas, Chain / Product / Quotient rules, simplification & tangent graph.',
+      bi: '任意函数符号求导分步板书：涵盖 6 大三角/反三角公式、链式/乘法/除法法则逐行标注、恒等化简与切线斜率图像联动。',
+    },
+    loader: () => import('./trig-differentiation/model.js'),
+  },
+  {
+    id: 'implicit-differentiation',
+    icon: '🧅',
+    subject: 'math',
+    defaultCategoryId: 'cat_math_alevel_diff',
+    programs: ['A-Level', 'AP', 'Foundation'],
+    tags: ['Implicit Differentiation', 'Logarithmic Differentiation', 'Unit 12', 'Calculus II', 'Chain Rule', 'Product Rule', 'dy/dx', 'y=f(x)', '隐函数求导', '对数求导', '复合函数', '链式法则'],
+    title: {
+      en: 'Implicit & Logarithmic Differentiation Lab',
+      bi: '隐函数与对数求导分步工作室 (Unit 12 Implicit)',
+    },
+    subtitle: {
+      en: 'Zero-spoiler step-by-step algebraic derivation with live y ↔ f(x) composite-layer X-Ray, all Unit 12 Examples 12.1–12.9, Activities 12.1–12.4, Exercises & implicit curve plotter.',
+      bi: '防剧透分步代数变形板书 + y ↔ f(x) 复合层剥洋葱透视：覆盖 Unit 12 全部例题 12.1–12.9、活动 12.1–12.4、习题与自定义隐函数曲线联动。',
+    },
+    loader: () => import('./implicit-differentiation/model.js'),
+  },
+  {
     id: 'braess-paradox',
     icon: '🌉',
     subject: 'econ',
+    defaultCategoryId: 'cat_econ_game',
     programs: ['General', 'A-Level', 'AP'],
     tags: ['Game Theory', 'Nash Equilibrium', 'Price of Anarchy', 'Externality', 'Pigouvian Toll', '布雷斯悖论', '桥', '无政府代价'],
     title: {
@@ -39,6 +75,7 @@ export const MODELS = [
     id: 'diffusion-flow-matching',
     icon: '🎨',
     subject: 'aigc',
+    defaultCategoryId: 'cat_aigc_gen',
     programs: ['General'],
     tags: ['AIGC', 'FLUX.1', 'Wan2.1', 'Diffusion', 'DDPM', 'Flow Matching', 'Rectified Flow', 'CFG', '扩散模型', '流匹配', '去噪', '雪花噪点'],
     title: {
