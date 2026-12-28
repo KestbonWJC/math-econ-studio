@@ -868,11 +868,52 @@ function snapToImplicitCurve(eqAst, xInit, yInit, xRange, yRange) {
   return null;
 }
 
+function computeCrispDpr() {
+  const raw = window.devicePixelRatio || 2;
+  return raw <= 1 ? 2 : Math.min(raw, 3);
+}
+
+function wrapTextLines(ctx, text, maxW, maxLines = 3) {
+  const str = String(text || '');
+  if (!str) return [];
+  if (ctx.measureText(str).width <= maxW || maxW < 40) return [str];
+
+  const lines = [];
+  let cur = '';
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    const next = cur + ch;
+    if (ctx.measureText(next).width > maxW && cur.length > 0) {
+      // Try breaking cleanly on a space for English words if one exists near the end
+      const lastSpace = cur.lastIndexOf(' ');
+      if (lastSpace > cur.length * 0.55 && /[a-zA-Z0-9]/.test(ch)) {
+        lines.push(cur.slice(0, lastSpace).trimEnd());
+        cur = cur.slice(lastSpace + 1) + ch;
+      } else {
+        lines.push(cur.trimEnd());
+        cur = ch === ' ' ? '' : ch;
+      }
+      if (lines.length === maxLines - 1) {
+        let rest = (cur + str.slice(i + 1)).trimStart();
+        while (rest.length > 4 && ctx.measureText(rest + '…').width > maxW) {
+          rest = rest.slice(0, -1);
+        }
+        lines.push(ctx.measureText(rest).width > maxW ? rest + '…' : rest);
+        return lines;
+      }
+    } else {
+      cur = next;
+    }
+  }
+  if (cur.trim()) lines.push(cur.trimEnd());
+  return lines;
+}
+
 // ============================================================
 // Model Plugin Factory
 // ============================================================
 
-export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
+export function createModel({ stageEl, controlsEl, toast, pushModelUndo, onViewportChange }) {
   const canvas = document.createElement('canvas');
   canvas.style.width = '100%';
   canvas.style.height = '100%';
@@ -880,9 +921,12 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
   stageEl.appendChild(canvas);
   const ctx = canvas.getContext('2d');
 
+  const ZOOM_MIN = 0.55;
+  const ZOOM_MAX = 2.4;
+
   let width = 800;
   let height = 560;
-  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let dpr = computeCrispDpr();
 
   let customEqs = loadCustomEqs();
   let autoPlayTimer = null;
@@ -949,10 +993,31 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
     const rect = stageEl.getBoundingClientRect();
     width = Math.max(260, Math.round(rect.width));
     height = Math.max(220, Math.round(rect.height));
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = computeCrispDpr();
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     draw();
+  }
+
+  function syncZoomSliderOnly() {
+    const slider = controlsEl.querySelector('#id-font-scale');
+    if (slider) {
+      slider.value = String(Number(state.fontScale.toFixed(2)));
+      const span = slider.closest('.ctrl-row')?.querySelector('.ctrl-label-line span:last-child');
+      if (span) span.textContent = `${Math.round(state.fontScale * 100)}%`;
+    }
+  }
+
+  function setZoomScale(nextScale, focalY = height * 0.5, extraScrollDelta = 0) {
+    const prevScale = state.fontScale || 1;
+    const clamped = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, nextScale));
+    const ratio = clamped / prevScale;
+    const anchorY = Number.isFinite(focalY) ? Math.max(0, Math.min(height, focalY)) : height * 0.5;
+    state.fontScale = clamped;
+    scrollY = Math.max(0, (scrollY + anchorY) * ratio - anchorY + extraScrollDelta);
+    syncZoomSliderOnly();
+    draw();
+    onViewportChange?.();
   }
 
   // ---------- Select Lesson / Reset to Step 0 (Zero Spoilers!) ----------
@@ -1074,7 +1139,7 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
     syncStepControlsOnly();
   }
 
-  // ---------- Canvas Drawing: Step-by-Step Derivation Board ----------
+  // ---------- Canvas Drawing: Step-by-Step Derivation Board (Full-Bleed Responsive Reflow) ----------
 
   function drawBoard(boardX, boardY, boardW, boardH, lesson, pal, en) {
     nextCardRect = null;
@@ -1085,28 +1150,41 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
     ctx.rect(boardX, boardY, boardW, boardH);
     ctx.clip();
 
-    const pad = Math.max(12, Math.min(20, boardW * 0.026));
-    const cardW = boardW - pad * 2;
-    const baseMathSz = Math.round(Math.max(16, Math.min(24, boardW * 0.028)) * state.fontScale);
+    const z = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, state.fontScale || 1));
+    const uiZ = Math.max(0.68, Math.min(1.85, z));
+
+    const pad = Math.round(Math.max(8, Math.min(22, boardW * 0.022 * Math.max(0.75, Math.min(1.2, uiZ)))));
+    const cardW = Math.max(180, boardW - pad * 2);
+    const cardGap = Math.round(Math.max(6, 10 * uiZ));
+    const innerPadX = Math.round(Math.max(12, 16 * uiZ));
+    const baseMathSz = Math.round(Math.max(15, Math.min(23, boardW * 0.026)) * z);
+
+    const badgeFontPx = Math.max(9.5, 11.5 * uiZ);
+    const titleFontPx = Math.max(10, 12.5 * uiZ);
+    const titleLineH = Math.round(titleFontPx * 1.42);
+    const hintFontPx = Math.max(9.5, 11.5 * uiZ);
+    const hintLineH = Math.round(hintFontPx * 1.38);
+    const pillH = Math.round(Math.max(17, 21 * uiZ));
+    const topRowH = pillH + Math.round(6 * uiZ);
 
     if (lesson.error || !lesson.steps?.length) {
       ctx.fillStyle = pal.card;
       ctx.strokeStyle = pal.danger;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.roundRect(boardX + pad, boardY + pad, cardW, 118, 14);
+      ctx.roundRect(boardX + pad, boardY + pad, cardW, Math.round(110 * uiZ), 14);
       ctx.fill();
       ctx.stroke();
 
-      ctx.font = '800 15px -apple-system, "PingFang SC", sans-serif';
+      ctx.font = `800 ${(15 * uiZ).toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
       ctx.fillStyle = pal.danger;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(en ? '⚠️ Equation Parse Error' : '⚠️ 隐函数方程格式有误', boardX + pad + 18, boardY + pad + 20);
+      ctx.fillText(en ? '⚠️ Equation Parse Error' : '⚠️ 隐函数方程格式有误', boardX + pad + innerPadX, boardY + pad + Math.round(18 * uiZ));
 
-      ctx.font = '600 13px -apple-system, "PingFang SC", sans-serif';
+      ctx.font = `600 ${(13 * uiZ).toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
       ctx.fillStyle = pal.muted;
-      ctx.fillText(String(lesson.error || 'Use format: LHS = RHS (e.g. y^2 - x = 0)'), boardX + pad + 18, boardY + pad + 52);
+      ctx.fillText(String(lesson.error || 'Use format: LHS = RHS (e.g. y^2 - x = 0)'), boardX + pad + innerPadX, boardY + pad + Math.round(48 * uiZ));
       ctx.restore();
       maxScrollY = 0;
       scrollY = 0;
@@ -1116,14 +1194,18 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
     const totalSteps = lesson.steps.length;
     const activeMax = Math.max(0, Math.min(state.visibleStep, totalSteps - 1));
 
-    // Pre-measure cards
+    // Pre-measure every block so cards ALWAYS span 100% width and wrap cleanly at any zoom
     const layout = [];
     let curY = pad;
 
     // Top Lesson Header Banner
-    const bannerH = 54;
-    layout.push({ kind: 'banner', y: curY, h: bannerH });
-    curY += bannerH + 10;
+    const bannerTitlePx = Math.max(11, 13.5 * Math.min(1.5, uiZ));
+    const bannerSubPx = Math.max(9.5, 11 * Math.min(1.4, uiZ));
+    const bannerH = Math.round(Math.max(44, 52 * Math.min(1.45, uiZ)));
+    layout.push({ kind: 'banner', y: curY, h: bannerH, bannerTitlePx, bannerSubPx });
+    curY += bannerH + cardGap;
+
+    const maxTextW = Math.max(120, cardW - innerPadX * 2 - 4);
 
     // Step Cards 0..activeMax
     for (let i = 0; i <= activeMax; i++) {
@@ -1132,16 +1214,28 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
       const mOpts = { xray: useXray, highlightY: !!st.highlightY || useXray, highlightDydx: !!st.highlightDydx };
       const targetSz = st.isFinal ? baseMathSz * 1.08 : baseMathSz;
       const rawM = measureMath(ctx, st.ast, targetSz, mOpts);
-      const availW = cardW - 44;
-      const fit = rawM.w > availW && rawM.w > 1 ? Math.max(0.54, availW / rawM.w) : 1;
+      const availMathW = Math.max(100, cardW - innerPadX * 2 - 8);
+      const fit = rawM.w > availMathW && rawM.w > 1 ? Math.max(0.45, availMathW / rawM.w) : 1;
       const effSz = targetSz * fit;
       const effM = fit < 1 ? measureMath(ctx, st.ast, effSz, mOpts) : rawM;
 
-      const topRowH = 26;
-      const titleH = 22;
-      const hintH = state.showHints && (st.hintBi || st.hintEn) ? 20 : 0;
-      const mathH = Math.max(38, effM.ascent + effM.descent + 18);
-      const cardH = 12 + topRowH + titleH + mathH + hintH + 8;
+      ctx.font = `700 ${titleFontPx.toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
+      const titleLines = wrapTextLines(ctx, en ? st.titleEn : st.titleBi, maxTextW, 3);
+      const titleH = titleLines.length * titleLineH + Math.round(4 * uiZ);
+
+      let hintLines = [];
+      let hintH = 0;
+      if (state.showHints && (st.hintBi || st.hintEn)) {
+        ctx.font = `600 ${hintFontPx.toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
+        hintLines = wrapTextLines(ctx, `💡 ${en ? st.hintEn : st.hintBi}`, maxTextW, 3);
+        hintH = hintLines.length * hintLineH + Math.round(4 * uiZ);
+      }
+
+      const mathPadV = Math.round(Math.max(10, 16 * uiZ));
+      const mathH = Math.max(Math.round(30 * uiZ), effM.ascent + effM.descent + mathPadV);
+      const padTop = Math.round(Math.max(8, 10 * uiZ));
+      const padBot = Math.round(Math.max(6, 8 * uiZ));
+      const cardH = padTop + topRowH + titleH + mathH + hintH + padBot;
 
       layout.push({
         kind: 'step',
@@ -1153,21 +1247,25 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
         h: cardH,
         effSz,
         effM,
+        padTop,
         topRowH,
+        titleLines,
         titleH,
         mathH,
+        hintLines,
         hintH,
       });
-      curY += cardH + 10;
+      curY += cardH + cardGap;
     }
 
     // Clickable "Reveal Next Step" card if steps remain hidden
     if (activeMax < totalSteps - 1) {
-      layout.push({ kind: 'next_cta', y: curY, h: 48, nextIdx: activeMax + 1, totalSteps });
-      curY += 58;
+      const ctaH = Math.round(Math.max(38, 46 * Math.min(1.5, uiZ)));
+      layout.push({ kind: 'next_cta', y: curY, h: ctaH, nextIdx: activeMax + 1, totalSteps });
+      curY += ctaH + cardGap;
     }
 
-    const totalContentH = curY + 12;
+    const totalContentH = curY + pad;
     maxScrollY = Math.max(0, totalContentH - boardH);
     scrollY = Math.max(0, Math.min(scrollY, maxScrollY));
 
@@ -1180,6 +1278,8 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
       if (item.kind === 'banner') {
         const cx = pad;
         const cy = item.y;
+        const btnH = Math.round(Math.max(22, 26 * Math.min(1.35, uiZ)));
+        const btnY = cy + (item.h - btnH) / 2;
         ctx.save();
         ctx.fillStyle = pal.card;
         ctx.strokeStyle = pal.primary;
@@ -1189,68 +1289,67 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
         ctx.fill();
         ctx.stroke();
 
-        // Lesson Title
-        ctx.font = '800 13.5px -apple-system, "PingFang SC", sans-serif';
-        ctx.fillStyle = pal.text;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        const titleStr = en ? lesson.titleEn : lesson.titleBi;
-        let displayTitle = titleStr;
-        const maxTitleW = cardW - 220;
-        while (displayTitle.length > 10 && ctx.measureText(displayTitle).width > maxTitleW) {
-          displayTitle = displayTitle.slice(0, -3) + '…';
-        }
-        ctx.fillText(displayTitle, cx + 16, cy + 20);
-
-        // Subtitle / Shortcut reminder
-        ctx.font = '600 11px -apple-system, "PingFang SC", sans-serif';
-        ctx.fillStyle = pal.muted;
-        ctx.fillText(
-          en ? 'Core lens: y = f(x) is an inner composite function · Space = Next Step' : '核心视角：把 y 看作独立内层函数 f(x) · 按空格键逐步展开变形',
-          cx + 16,
-          cy + 40
-        );
-
-        // Right pills: Progress + Interactive y ↔ f(x) X-Ray Toggle Pill
-        let rightX = cx + cardW - 12;
+        // Right pills first so we know exact remaining width for title
+        let rightX = cx + cardW - innerPadX * 0.8;
         const progTxt = `${activeMax + 1} / ${totalSteps}`;
-        ctx.font = '800 11.5px -apple-system, sans-serif';
+        ctx.font = `800 ${(Math.max(10, 11.5 * Math.min(1.35, uiZ))).toFixed(1)}px -apple-system, sans-serif`;
         const progW = ctx.measureText(progTxt).width + 16;
         ctx.fillStyle = hexToRgba(pal.primary, 0.14);
         ctx.beginPath();
-        ctx.roundRect(rightX - progW, cy + 14, progW, 26, 8);
+        ctx.roundRect(rightX - progW, btnY, progW, btnH, 8);
         ctx.fill();
         ctx.fillStyle = pal.primary;
         ctx.textAlign = 'center';
-        ctx.fillText(progTxt, rightX - progW / 2, cy + 27.5);
+        ctx.textBaseline = 'middle';
+        ctx.fillText(progTxt, rightX - progW / 2, btnY + btnH / 2);
         rightX -= progW + 8;
 
         // Clickable X-Ray Toggle Pill right on the canvas!
         const xrayTxt = state.xrayFx
           ? (en ? '🔬 f(x) X-Ray: ON' : '🔬 f(x) 透视：开')
           : (en ? '🔬 y ↔ f(x) X-Ray' : '🔬 y ↔ f(x) 透视');
-        ctx.font = '800 11px -apple-system, "PingFang SC", sans-serif';
+        ctx.font = `800 ${(Math.max(9.5, 11 * Math.min(1.3, uiZ))).toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
         const xw = ctx.measureText(xrayTxt).width + 18;
         const rx = rightX - xw;
-        const ry = cy + 14;
         ctx.fillStyle = state.xrayFx ? pal.aigc : hexToRgba(pal.aigc, 0.12);
         ctx.strokeStyle = pal.aigc;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.roundRect(rx, ry, xw, 26, 8);
+        ctx.roundRect(rx, btnY, xw, btnH, 8);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = state.xrayFx ? '#FFFFFF' : pal.aigc;
         ctx.textAlign = 'center';
-        ctx.fillText(xrayTxt, rx + xw / 2, ry + 13.5);
+        ctx.fillText(xrayTxt, rx + xw / 2, btnY + btnH / 2);
 
-        // Store screen-space rect for click hit-test
         xrayPillRect = {
           x: boardX + rx,
-          y: boardY + ry - scrollY,
+          y: boardY + btnY - scrollY,
           w: xw,
-          h: 26,
+          h: btnH,
         };
+
+        // Lesson Title & Subtitle in remaining left space
+        const maxTitleW = Math.max(80, rx - (cx + innerPadX) - 12);
+        ctx.font = `800 ${item.bannerTitlePx.toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
+        ctx.fillStyle = pal.text;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        let displayTitle = en ? lesson.titleEn : lesson.titleBi;
+        while (displayTitle.length > 6 && ctx.measureText(displayTitle).width > maxTitleW) {
+          displayTitle = displayTitle.slice(0, -2) + '…';
+        }
+        ctx.fillText(displayTitle, cx + innerPadX, cy + item.h * 0.36);
+
+        ctx.font = `600 ${item.bannerSubPx.toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
+        ctx.fillStyle = pal.muted;
+        let subTxt = en
+          ? 'Core lens: y = f(x) is an inner composite function · Space = Next · Pinch / ⌘± = Zoom'
+          : '核心视角：y = f(x) 为复合内层 · 空格下一步 · 双指捏合 / ⌘± 矢量缩放';
+        while (subTxt.length > 6 && ctx.measureText(subTxt).width > maxTitleW) {
+          subTxt = subTxt.slice(0, -2) + '…';
+        }
+        ctx.fillText(subTxt, cx + innerPadX, cy + item.h * 0.72);
 
         ctx.restore();
         continue;
@@ -1271,13 +1370,16 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
         ctx.stroke();
         ctx.setLineDash([]);
 
-        ctx.font = '800 13px -apple-system, "PingFang SC", sans-serif';
+        ctx.font = `800 ${(Math.max(11, 13 * Math.min(1.45, uiZ))).toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
         ctx.fillStyle = pal.primary;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const ctaTxt = en
+        let ctaTxt = en
           ? `▶  Click here or press Space to reveal Step ${item.nextIdx + 1} of ${item.totalSteps}  (${remaining} hidden)`
           : `▶  点击此处 或 按空格键，展开下一步（第 ${item.nextIdx + 1} / ${item.totalSteps} 步 · 还有 ${remaining} 步未揭晓）`;
+        while (ctaTxt.length > 10 && ctx.measureText(ctaTxt).width > cardW - 24) {
+          ctaTxt = ctaTxt.slice(0, -2) + '…';
+        }
         ctx.fillText(ctaTxt, cx + cardW / 2, cy + item.h / 2);
         ctx.restore();
 
@@ -1316,85 +1418,82 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
       ctx.fill();
 
       // Row 1: Step Badge + Optional X-Ray Badge + Stage Indicator
-      let px = cx + 16;
-      const pillY = cy + 10;
+      let px = cx + innerPadX;
+      const pillY = cy + item.padTop;
       const badgeTxt = en ? st.badgeEn : st.badgeBi;
-      ctx.font = '800 11.5px -apple-system, "PingFang SC", sans-serif';
-      const badgeW = ctx.measureText(badgeTxt).width + 16;
+      ctx.font = `800 ${badgeFontPx.toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
+      const badgeW = ctx.measureText(badgeTxt).width + Math.round(14 * uiZ);
       ctx.fillStyle = isFinal ? pal.success : hexToRgba(accentCol, 0.15);
       ctx.beginPath();
-      ctx.roundRect(px, pillY, badgeW, 21, 7);
+      ctx.roundRect(px, pillY, badgeW, pillH, 7);
       ctx.fill();
       ctx.fillStyle = isFinal ? '#FFFFFF' : accentCol;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(badgeTxt, px + 8, pillY + 11);
-      px += badgeW + 8;
+      ctx.fillText(badgeTxt, px + Math.round(7 * uiZ), pillY + pillH / 2 + 0.5);
+      px += badgeW + Math.round(8 * uiZ);
 
       if (item.useXray) {
         const xTag = en ? 'y = f(x) View' : 'y = f(x) 透视态';
-        ctx.font = '700 10.5px -apple-system, "PingFang SC", sans-serif';
-        const xtw = ctx.measureText(xTag).width + 12;
+        ctx.font = `700 ${(Math.max(9, 10.5 * uiZ)).toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
+        const xtw = ctx.measureText(xTag).width + Math.round(12 * uiZ);
         if (px + xtw < cx + cardW - 12) {
           ctx.fillStyle = hexToRgba(pal.aigc, 0.13);
           ctx.beginPath();
-          ctx.roundRect(px, pillY + 1, xtw, 19, 999);
+          ctx.roundRect(px, pillY + 1, xtw, pillH - 2, 999);
           ctx.fill();
           ctx.fillStyle = pal.aigc;
-          ctx.fillText(xTag, px + 6, pillY + 10.5);
+          ctx.fillText(xTag, px + Math.round(6 * uiZ), pillY + pillH / 2);
           px += xtw + 6;
         }
       }
 
       if (isLatest && item.index > 0) {
         const newTag = en ? 'CURRENT STEP' : '当前步骤';
-        ctx.font = '800 10px -apple-system, "PingFang SC", sans-serif';
-        const ntw = ctx.measureText(newTag).width + 12;
-        ctx.fillStyle = hexToRgba(pal.primary, 0.13);
-        ctx.beginPath();
-        ctx.roundRect(cx + cardW - ntw - 12, pillY + 1, ntw, 19, 999);
-        ctx.fill();
-        ctx.fillStyle = pal.primary;
-        ctx.textAlign = 'center';
-        ctx.fillText(newTag, cx + cardW - ntw / 2 - 12, pillY + 10.5);
+        ctx.font = `800 ${(Math.max(8.5, 10 * uiZ)).toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
+        const ntw = ctx.measureText(newTag).width + Math.round(12 * uiZ);
+        if (px + ntw < cx + cardW - 12) {
+          ctx.fillStyle = hexToRgba(pal.primary, 0.13);
+          ctx.beginPath();
+          ctx.roundRect(cx + cardW - ntw - 12, pillY + 1, ntw, pillH - 2, 999);
+          ctx.fill();
+          ctx.fillStyle = pal.primary;
+          ctx.textAlign = 'center';
+          ctx.fillText(newTag, cx + cardW - ntw / 2 - 12, pillY + pillH / 2);
+        }
       }
 
-      // Row 2: Algebraic Action Description
-      const titleY = cy + 12 + item.topRowH;
-      ctx.font = '700 12.5px -apple-system, "PingFang SC", sans-serif';
+      // Row 2: Wrapped Algebraic Action Description (Never truncated!)
+      const titleTop = cy + item.padTop + item.topRowH;
+      ctx.font = `700 ${titleFontPx.toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
       ctx.fillStyle = pal.text;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      let tLine = en ? st.titleEn : st.titleBi;
-      const maxTW = cardW - 32;
-      while (tLine.length > 10 && ctx.measureText(tLine).width > maxTW) {
-        tLine = tLine.slice(0, -3) + '…';
-      }
-      ctx.fillText(tLine, cx + 18, titleY + 9);
+      item.titleLines.forEach((line, idx) => {
+        ctx.fillText(line, cx + innerPadX + 2, titleTop + (idx + 0.5) * titleLineH);
+      });
 
-      // Row 3: Centered High-DPI Typeset Math Equation
-      const mathTop = titleY + item.titleH;
+      // Row 3: High-DPI Typeset Math Equation
+      const mathTop = titleTop + item.titleH;
       const mathCenterY = mathTop + item.mathH / 2;
       const baselineY = mathCenterY + (item.effM.ascent - item.effM.descent) / 2;
-      const mathStartX = cx + 22;
+      const mathStartX = cx + innerPadX + 4;
 
       drawMath(ctx, st.ast, mathStartX, baselineY, item.effSz, pal, {
         ...item.mOpts,
-        color: isFinal ? pal.text : pal.text,
+        color: pal.text,
       });
 
-      // Row 4: Pedagogical Hint / Common Trap Footer
-      if (item.hintH > 0) {
-        const hintY = mathTop + item.mathH + 4;
-        ctx.font = '600 11.5px -apple-system, "PingFang SC", sans-serif';
+      // Row 4: Wrapped Pedagogical Hint / Common Trap Footer
+      if (item.hintH > 0 && item.hintLines.length) {
+        const hintTop = mathTop + item.mathH + Math.round(2 * uiZ);
+        ctx.font = `600 ${hintFontPx.toFixed(1)}px -apple-system, "PingFang SC", sans-serif`;
         ctx.fillStyle = pal.muted;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        let hLine = `💡 ${en ? st.hintEn : st.hintBi}`;
-        while (hLine.length > 10 && ctx.measureText(hLine).width > maxTW) {
-          hLine = hLine.slice(0, -3) + '…';
-        }
-        ctx.fillText(hLine, cx + 18, hintY + 8);
+        item.hintLines.forEach((line, idx) => {
+          ctx.fillText(line, cx + innerPadX + 2, hintTop + (idx + 0.5) * hintLineH);
+        });
       }
 
       ctx.restore();
@@ -1467,19 +1566,28 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
       ctx.fill();
       ctx.stroke();
 
-      // Term Title + Rule Tag
-      ctx.font = '800 12.5px "Times New Roman", -apple-system, serif';
-      ctx.fillStyle = pal.text;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      const titleTxt = state.xrayFx ? ly.xrayStr : `${ly.termStr}  ≡  ${ly.xrayStr}`;
-      ctx.fillText(titleTxt, x + 18, cy + 15);
-
+      // Term Title + Rule Tag (auto-truncate left title so it never crowds right rule tag)
       ctx.font = '700 10px -apple-system, "PingFang SC", sans-serif';
+      const ruleTxt = en ? ly.ruleEn : ly.ruleBi;
+      const ruleW = ctx.measureText(ruleTxt).width;
       ctx.fillStyle = pal.aigc;
       ctx.textAlign = 'right';
-      const ruleTxt = en ? ly.ruleEn : ly.ruleBi;
+      ctx.textBaseline = 'middle';
       ctx.fillText(ruleTxt, x + w - 18, cy + 15);
+
+      ctx.font = '800 12px "Times New Roman", -apple-system, serif';
+      ctx.fillStyle = pal.text;
+      ctx.textAlign = 'left';
+      let titleTxt = state.xrayFx ? ly.xrayStr : `${ly.termStr} ≡ ${ly.xrayStr}`;
+      const maxLeftW = Math.max(48, w - 42 - ruleW);
+      if (ctx.measureText(titleTxt).width > maxLeftW) {
+        titleTxt = state.xrayFx ? ly.xrayStr : ly.termStr;
+        while (titleTxt.length > 4 && ctx.measureText(titleTxt + '…').width > maxLeftW) {
+          titleTxt = titleTxt.slice(0, -1);
+        }
+        if (ctx.measureText(titleTxt).width > maxLeftW) titleTxt += '…';
+      }
+      ctx.fillText(titleTxt, x + 18, cy + 15);
 
       // Outer Layer Strip
       ctx.fillStyle = hexToRgba(pal.warning, 0.12);
@@ -1902,8 +2010,10 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
 
     lastGraphRect = null;
     const isPortrait = width < 820 && height > width * 1.05;
-    const showSideAnatomy = state.viewMode === 'board' && state.showAnatomyCard && width >= 740;
-    const anatomyW = Math.min(286, Math.round(width * 0.31));
+    // When zoomed very large on medium-width screens, give step cards full width so equations never squeeze
+    const allowSideAnatomy = width >= 740 && !(state.fontScale >= 1.65 && width < 1080);
+    const showSideAnatomy = state.viewMode === 'board' && state.showAnatomyCard && allowSideAnatomy;
+    const anatomyW = Math.min(Math.round(width * 0.31), Math.round(284 * Math.max(0.84, Math.min(1.22, state.fontScale))));
 
     if (state.viewMode === 'split' && lesson.curve?.eqAst) {
       if (isPortrait) {
@@ -1916,8 +2026,9 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
         drawImplicitGraph(leftW + 4, 14, width - leftW - 18, height - 28, lesson, pal, en);
       }
     } else if (showSideAnatomy) {
+      const sideTop = Math.abs(state.fontScale - 1) > 0.015 ? 48 : 14;
       drawBoard(0, 0, width - anatomyW - 12, height, lesson, pal, en);
-      drawAnatomyCard(width - anatomyW - 10, 14, anatomyW, height - 28, lesson, pal, en);
+      drawAnatomyCard(width - anatomyW - 10, sideTop, anatomyW, height - sideTop - 14, lesson, pal, en);
     } else {
       drawBoard(0, 0, width, height, lesson, pal, en);
     }
@@ -1946,10 +2057,13 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
   }
 
   function onWheel(e) {
+    // Let InkEngine handle trackpad pinch-zoom (ctrlKey) cleanly via viewportAdapter
+    if (e.ctrlKey) return;
     if (maxScrollY <= 0) return;
     e.preventDefault();
     scrollY = Math.max(0, Math.min(maxScrollY, scrollY + e.deltaY * 0.85));
     draw();
+    onViewportChange?.();
   }
 
   function onPointerDown(e) {
@@ -2007,6 +2121,7 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
       if (Math.abs(dy) > 5) pointerMoved = true;
       scrollY = Math.max(0, Math.min(maxScrollY, dragStartScrollY - dy));
       draw();
+      onViewportChange?.();
     }
   }
 
@@ -2213,11 +2328,11 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
 
         <div class="ctrl-row">
           <div class="ctrl-label-line">
-            <span>${en ? 'Math Font Scale' : '板书公式字号缩放'}</span>
+            <span>${en ? 'Board Zoom / Font Size (⌘± or Pinch)' : '板书双指 / ⌘± 矢量缩放'}</span>
             <span>${Math.round(state.fontScale * 100)}%</span>
           </div>
           <div class="ctrl-slider-line">
-            <input type="range" id="id-font-scale" min="0.8" max="1.35" step="0.05" value="${state.fontScale}" />
+            <input type="range" id="id-font-scale" min="${ZOOM_MIN}" max="${ZOOM_MAX}" step="0.05" value="${state.fontScale}" />
           </div>
         </div>
 
@@ -2377,10 +2492,7 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
     const fontSlider = controlsEl.querySelector('#id-font-scale');
     if (fontSlider) {
       fontSlider.addEventListener('input', (e) => {
-        state.fontScale = parseFloat(e.target.value);
-        const span = fontSlider.closest('.ctrl-row')?.querySelector('.ctrl-label-line span:last-child');
-        if (span) span.textContent = `${Math.round(state.fontScale * 100)}%`;
-        draw();
+        setZoomScale(parseFloat(e.target.value), height * 0.5);
       });
     }
 
@@ -2403,6 +2515,30 @@ export function createModel({ stageEl, controlsEl, toast, pushModelUndo }) {
   resize();
 
   return {
+    viewportAdapter: {
+      wheelBehavior: 'scroll',
+      screenToWorld: (sx, sy) => ({ x: sx / state.fontScale, y: (sy + scrollY) / state.fontScale }),
+      worldToScreen: (wx, wy) => ({ x: wx * state.fontScale, y: wy * state.fontScale - scrollY }),
+      zoomAt: (_sx, sy, factor) => setZoomScale(state.fontScale * factor, sy),
+      panBy: (_dx, dy) => {
+        if (maxScrollY <= 0) return;
+        scrollY = Math.max(0, Math.min(maxScrollY, scrollY - dy));
+        draw();
+        onViewportChange?.();
+      },
+      panZoom: (_prevX, prevY, _curX, curY, factor) => {
+        setZoomScale(state.fontScale * factor, curY, prevY - curY);
+      },
+      resetView: () => {
+        state.fontScale = 1.0;
+        scrollY = 0;
+        syncZoomSliderOnly();
+        draw();
+        onViewportChange?.();
+      },
+      getZoomPercent: () => Math.round(state.fontScale * 100),
+      isTransformed: () => Math.abs(state.fontScale - 1.0) > 0.015,
+    },
     onResize: resize,
     onEnvChange: () => {
       renderControls();

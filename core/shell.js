@@ -499,6 +499,28 @@ class StudioShell {
 
     // Global Keyboard Shortcuts
     document.addEventListener('keydown', (e) => {
+      // Cmd/Ctrl + '+', '-', '0' always zoom the active model stage (sharp vector reflow, never blurry browser chrome zoom!)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        const isZoomIn = e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd';
+        const isZoomOut = e.key === '-' || e.key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract';
+        const isZoomReset = e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0';
+        if (isZoomIn) {
+          e.preventDefault();
+          this.ink.zoomAtStageCenter(1.12);
+          return;
+        }
+        if (isZoomOut) {
+          e.preventDefault();
+          this.ink.zoomAtStageCenter(1 / 1.12);
+          return;
+        }
+        if (isZoomReset) {
+          e.preventDefault();
+          this.ink.resetViewport();
+          return;
+        }
+      }
+
       const tag = (e.target && e.target.tagName) || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 

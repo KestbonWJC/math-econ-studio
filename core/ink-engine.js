@@ -307,11 +307,32 @@ export class InkEngine {
       this.resetZoomBtnEl.addEventListener('click', () => this.resetViewport());
     }
 
-    // Prevent iPadOS Safari native page pinch-zoom inside the stage frame
-    const preventSafariGesture = (e) => e.preventDefault();
-    this.stageFrameEl.addEventListener('gesturestart', preventSafariGesture, { passive: false });
-    this.stageFrameEl.addEventListener('gesturechange', preventSafariGesture, { passive: false });
-    this.stageFrameEl.addEventListener('gestureend', preventSafariGesture, { passive: false });
+    // Prevent iPadOS Safari native page pinch-zoom inside the stage frame,
+    // AND forward macOS Safari desktop trackpad pinch gestures (gesturechange) into smooth zoom!
+    this.safariGestureScale = 1;
+    this.stageFrameEl.addEventListener('gesturestart', (e) => {
+      e.preventDefault();
+      this.safariGestureScale = Number.isFinite(e.scale) && e.scale > 0 ? e.scale : 1;
+    }, { passive: false });
+    this.stageFrameEl.addEventListener('gesturechange', (e) => {
+      e.preventDefault();
+      // Ignore on multi-touch iPadOS where pointermove already handles 2-finger pinch + pan
+      if (this.touchPoints.size >= 2) return;
+      const curScale = Number.isFinite(e.scale) && e.scale > 0 ? e.scale : 1;
+      const prevScale = this.safariGestureScale || 1;
+      const factor = curScale / prevScale;
+      this.safariGestureScale = curScale;
+      if (Number.isFinite(factor) && factor > 0.5 && factor < 2.0 && Math.abs(factor - 1) > 0.0005) {
+        const rect = this.stageFrameEl.getBoundingClientRect();
+        const cx = Number.isFinite(e.clientX) && e.clientX !== 0 ? e.clientX : rect.left + rect.width * 0.5;
+        const cy = Number.isFinite(e.clientY) && e.clientY !== 0 ? e.clientY : rect.top + rect.height * 0.5;
+        this.zoomAtClientPoint(cx, cy, factor);
+      }
+    }, { passive: false });
+    this.stageFrameEl.addEventListener('gestureend', (e) => {
+      e.preventDefault();
+      this.safariGestureScale = 1;
+    }, { passive: false });
 
     // CRITICAL iPadOS Safari Fix for rapid disconnected Apple Pencil strokes (e.g. "=", "≠", "x", Chinese):
     // Calling preventDefault() on capture-phase touchstart for stylus / multi-touch / active ink tool
@@ -418,7 +439,7 @@ export class InkEngine {
       this.startDrawing(e, this.tool);
     });
 
-    // Desktop / iPad trackpad pinch-zoom & pan while in drawing modes
+    // Desktop / iPad trackpad pinch-zoom & pan across all modes
     this.stageFrameEl.addEventListener('wheel', (e) => {
       if (e.target.closest('.ink-dock') || e.target.closest('.viewport-zoom-pill')) return;
       if (this.tool === 'interact' && !e.ctrlKey) return;
@@ -427,10 +448,15 @@ export class InkEngine {
         const factor = Math.exp(-e.deltaY * 0.008);
         this.zoomAtClientPoint(e.clientX, e.clientY, factor);
       } else if (this.viewportAdapter) {
-        // On infinite Desmos graph, wheel in pen mode zooms smoothly too!
-        e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.09 : 0.917;
-        this.zoomAtClientPoint(e.clientX, e.clientY, factor);
+        if (this.viewportAdapter.wheelBehavior === 'scroll') {
+          e.preventDefault();
+          this.panBy(-e.deltaX, -e.deltaY);
+        } else {
+          // On infinite Desmos graph, wheel in pen mode zooms smoothly too!
+          e.preventDefault();
+          const factor = e.deltaY < 0 ? 1.09 : 0.917;
+          this.zoomAtClientPoint(e.clientX, e.clientY, factor);
+        }
       } else if (this.isViewportTransformed()) {
         e.preventDefault();
         this.panBy(-e.deltaX, -e.deltaY);
@@ -559,6 +585,12 @@ export class InkEngine {
     const keepVisible = Math.min(140, fw * 0.35, fh * 0.35);
     this.view.x = Math.max(keepVisible - scaledW, Math.min(fw - keepVisible, this.view.x));
     this.view.y = Math.max(keepVisible - scaledH, Math.min(fh - keepVisible, this.view.y));
+  }
+
+  zoomAtStageCenter(factor) {
+    const rect = this.modelStageEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    this.zoomAtClientPoint(rect.left + rect.width * 0.5, rect.top + rect.height * 0.5, factor);
   }
 
   zoomAtClientPoint(clientX, clientY, factor) {
