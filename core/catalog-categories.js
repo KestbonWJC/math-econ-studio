@@ -16,7 +16,7 @@ export function buildDefaultCategoryStore() {
             name: 'A-Level / 预科数学',
             children: [
               { id: 'cat_math_alevel_func', name: '函数与图像 (Functions)' },
-              { id: 'cat_math_alevel_diff', name: '微积分与求导 (Differentiation)' },
+              { id: 'cat_math_alevel_diff', name: '微积分：求导与积分 (Calculus)' },
             ],
           },
           {
@@ -53,6 +53,7 @@ export function buildDefaultCategoryStore() {
       'function-transformations': 'cat_math_alevel_func',
       'trig-differentiation': 'cat_math_alevel_diff',
       'implicit-differentiation': 'cat_math_alevel_diff',
+      'integration-substitution': 'cat_math_alevel_diff',
       'braess-paradox': 'cat_econ_game',
       'diffusion-flow-matching': 'cat_aigc_gen',
     },
@@ -60,6 +61,7 @@ export function buildDefaultCategoryStore() {
       'function-transformations',
       'trig-differentiation',
       'implicit-differentiation',
+      'integration-substitution',
       'braess-paradox',
       'diffusion-flow-matching',
     ],

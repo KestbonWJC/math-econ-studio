@@ -55,6 +55,23 @@ export const MODELS = [
     loader: () => import('./implicit-differentiation/model.js'),
   },
   {
+    id: 'integration-substitution',
+    icon: '∫',
+    subject: 'math',
+    defaultCategoryId: 'cat_math_alevel_diff',
+    programs: ['A-Level', 'AP', 'Foundation'],
+    tags: ['Integration by Substitution', 'u-Substitution', 'Reverse Chain Rule', 'Unit 12.2', 'Calculus II', 'Trig Integrals', 'Logarithmic Integrals', 'Definite Integrals', '换元积分法', '换元积分', '凑微分', '不定积分', '定积分', '结构检验'],
+    title: {
+      en: 'Integration by Substitution',
+      bi: '换元积分法工作室 (Integration by Substitution)',
+    },
+    subtitle: {
+      en: 'Unit 12.2 Integration by Substitution: auto-decompose f(g(x))·g′(x), structural feasibility verifier, formula builder lab, textbook trig/log lessons & universal u-sub solver.',
+      bi: 'Unit 12.2 换元积分法分步板书：自动拆解 f(g(x))·g′(x) 并检验可行性、公式结构构造沙盒、教材三角/对数主线例题与任意函数换元求解。',
+    },
+    loader: () => import('./integration-substitution/model.js'),
+  },
+  {
     id: 'braess-paradox',
     icon: '🌉',
     subject: 'econ',
