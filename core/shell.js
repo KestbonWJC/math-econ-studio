@@ -163,6 +163,14 @@ class StudioShell {
     });
 
     // Load model from URL hash or default to first model
+    const loadFromHash = () => {
+      const hashId = new URLSearchParams(location.hash.replace(/^#/, '')).get('model');
+      if (hashId && this.activeModelMeta?.id !== hashId) {
+        const matched = MODELS.find((m) => m.id === hashId);
+        if (matched) this.loadModel(matched.id);
+      }
+    };
+    window.addEventListener('hashchange', loadFromHash);
     const hashId = new URLSearchParams(location.hash.replace(/^#/, '')).get('model');
     const initial = MODELS.find((m) => m.id === hashId) || MODELS[0];
     if (initial) this.loadModel(initial.id);

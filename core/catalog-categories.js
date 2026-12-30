@@ -51,6 +51,7 @@ export function buildDefaultCategoryStore() {
     ],
     assignments: {
       'function-transformations': 'cat_math_alevel_func',
+      'trig-functions-graphs': 'cat_math_alevel_func',
       'trig-differentiation': 'cat_math_alevel_diff',
       'implicit-differentiation': 'cat_math_alevel_diff',
       'integration-substitution': 'cat_math_alevel_diff',
@@ -59,6 +60,7 @@ export function buildDefaultCategoryStore() {
     },
     knownModelIds: [
       'function-transformations',
+      'trig-functions-graphs',
       'trig-differentiation',
       'implicit-differentiation',
       'integration-substitution',

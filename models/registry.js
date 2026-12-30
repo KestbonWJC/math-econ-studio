@@ -21,6 +21,23 @@ export const MODELS = [
     loader: () => import('./function-transformations/model.js'),
   },
   {
+    id: 'trig-functions-graphs',
+    icon: '∿',
+    subject: 'math',
+    defaultCategoryId: 'cat_math_alevel_func',
+    programs: ['A-Level', 'AP', 'Foundation'],
+    tags: ['Trigonometry', 'Unit Circle', 'sin', 'cos', 'tan', 'sec', 'cosec', 'cot', 'Radians', 'Degrees', 'Asymptotes', '三角函数图像', '单位圆', '正弦', '余弦', '正切', '正割', '余割', '余切', '描点', '弧度制'],
+    title: {
+      en: 'Six Trig Functions & Unit Circle Lab',
+      bi: '六大三角函数图像与单位圆实验室 (Trig Graphs)',
+    },
+    subtitle: {
+      en: 'Interactive sin, cos, tan, sec, cosec & cot graph generator: draggable unit circle ray (CCW/CW), progressive wave tracing, point plotting, π/degree ticks & asymptotes.',
+      bi: '专为 sin/cos/tan/sec/cosec/cot 六大图像打造：可开关单位圆、拖动旋转边实时生成波形、批量/手动描点、π 弧度与角度制均匀细分刻度。',
+    },
+    loader: () => import('./trig-functions-graphs/model.js'),
+  },
+  {
     id: 'trig-differentiation',
     icon: '∂',
     subject: 'math',

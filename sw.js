@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mathecon-studio-v13';
+const CACHE_NAME = 'mathecon-studio-v14';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const CORE_ASSETS = [
   './models/registry.js',
   './models/braess-paradox/model.js',
   './models/function-transformations/model.js',
+  './models/trig-functions-graphs/model.js',
   './models/trig-differentiation/model.js',
   './models/implicit-differentiation/model.js',
   './models/integration-substitution/model.js',
